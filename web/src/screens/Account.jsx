@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useApp, EASE, haptic } from '../ctx'
-import { OFFERS, offerById, vendorById } from '../data'
+import { OFFERS, offerById, vendorById, SETTINGS } from '../data'
 import { Icon, Crown, Sheet, Empty, CountUp, VendorLogo, useFmt, stagger, rise } from '../ui'
 import { ProductCard, RowCard } from '../cards'
 import { api, online, refreshMe, startSession } from '../api'
@@ -202,7 +202,8 @@ function AccountForm({ me, onDone }) {
   const switchMode = k => { setMode(k); setSent(null); setMsg(null); setF(x => ({ ...x, code: '', password: '' })) }
   const ERR = { exists: 'errExists', invalid: 'errInvalid', invalid_credentials: 'errCreds', too_many: 'errTooMany', too_soon: 'errTooSoon', otp_invalid: 'errOtp', otp_expired: 'errOtpExpired', otp_locked: 'errOtpLocked', otp_required: 'errOtp', confirm_required: 'errCreds', sms_failed: 'errSms' }
   const fail = e => setMsg({ ok: false, t: t(ERR[e.message] || 'errGeneric') })
-  const needsCode = mode in OTP_PURPOSE && !(mode === 'delete' && f.password)
+  const otpOn = SETTINGS.otpEnabled !== false
+  const needsCode = otpOn && mode in OTP_PURPOSE && !(mode === 'delete' && f.password)
   const sendCode = async () => {
     setMsg(null); setBusy(true)
     try { const r = await api.otpRequest(mode === 'delete' ? me.user.phone : f.phone, OTP_PURPOSE[mode]); setSent({ purpose: OTP_PURPOSE[mode], dev: r.dev_code }); setMsg({ ok: true, t: t('otpSent') }) }

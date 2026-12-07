@@ -8,41 +8,61 @@
             "name": "customer",
             "cwd": "apps/customer",
             "request": "launch",
-            "type": "dart"
+            "type": "dart",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
+        },
+        {
+            "name": "customer (local emulator)",
+            "cwd": "apps/customer",
+            "request": "launch",
+            "type": "dart",
+            "toolArgs": ["--dart-define=MONARCH_API=http://10.0.2.2:8000"]
         },
         {
             "name": "customer (profile mode)",
             "cwd": "apps/customer",
             "request": "launch",
             "type": "dart",
-            "flutterMode": "profile"
+            "flutterMode": "profile",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
         },
         {
             "name": "customer (release mode)",
             "cwd": "apps/customer",
             "request": "launch",
             "type": "dart",
-            "flutterMode": "release"
+            "flutterMode": "release",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
         },
         {
             "name": "merchant",
             "cwd": "apps/merchant",
             "request": "launch",
-            "type": "dart"
+            "type": "dart",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
+        },
+        {
+            "name": "merchant (local emulator)",
+            "cwd": "apps/merchant",
+            "request": "launch",
+            "type": "dart",
+            "toolArgs": ["--dart-define=MONARCH_API=http://10.0.2.2:8000"]
         },
         {
             "name": "merchant (profile mode)",
             "cwd": "apps/merchant",
             "request": "launch",
             "type": "dart",
-            "flutterMode": "profile"
+            "flutterMode": "profile",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
         },
         {
             "name": "merchant (release mode)",
             "cwd": "apps/merchant",
             "request": "launch",
             "type": "dart",
-            "flutterMode": "release"
+            "flutterMode": "release",
+            "toolArgs": ["--dart-define=MONARCH_API=https://monarch.domains"]
         },
         {
             "name": "monarch_core",

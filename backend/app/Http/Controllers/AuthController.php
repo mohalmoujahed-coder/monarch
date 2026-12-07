@@ -107,6 +107,7 @@ class AuthController extends Controller
         $phone = OtpService::normalizePhone($r->input('phone'));
         $purpose = (string) $r->input('purpose', 'verify');
         if (!$phone || !in_array($purpose, OtpService::PURPOSES, true)) return response()->json(['error' => 'invalid'], 400);
+        if (!Monarch::otpEnabled()) return response()->json(['ok' => true, 'skipped' => true, 'otp_enabled' => false]);
         // reset / login / delete only for existing accounts — but never reveal whether a number is registered
         $exists = DB::table('users')->where('phone', $phone)->whereNull('deleted_at')->exists();
         if ($purpose === 'verify' && $exists && !$this->isOwnPhone($r, $phone)) return response()->json(['error' => 'exists'], 409);

@@ -61,7 +61,9 @@ class Api {
     query?.forEach((k, v) {
       if (v != null && v.toString().isNotEmpty) q[k] = v.toString();
     });
-    return Uri.parse('${MonarchConfig.apiBase}/api$path').replace(queryParameters: q.isEmpty ? null : q);
+    final next = Uri.parse('${MonarchConfig.apiBase}/api$path').replace(queryParameters: q.isEmpty ? null : q);
+    if (!MonarchConfig.isAllowedUri(next)) throw ApiException(0, 'blocked_host');
+    return next;
   }
 
   Map<String, String> get _headers => {

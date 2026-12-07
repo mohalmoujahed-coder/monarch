@@ -83,10 +83,12 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
     }
   }
 
+  String? get _syPhone => SyrianPhone.canonicalize(_phone.text);
+
   Future<void> _continuePhone() async {
-    final phone = _phone.text.trim();
-    if (phone.replaceAll(RegExp(r'\D'), '').length < 8) {
-      showMsg(context, context.t('أدخل رقم هاتف صحيح', 'Enter a valid phone number'), error: true);
+    final phone = _syPhone;
+    if (phone == null) {
+      showMsg(context, context.t('أدخل رقماً سورياً من 10 أرقام يبدأ بـ 09', 'Enter a Syrian number: 10 digits starting with 09'), error: true);
       return;
     }
     setState(() => _busy = true);
@@ -94,11 +96,17 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
     try {
       final start = await api.post('/public/auth/start', {'phone': phone});
       final exists = start['exists'] == true;
+      final otpOn = start['otp_enabled'] != false;
+      if (!mounted) return;
+      setState(() => _exists = exists);
+      if (!otpOn) {
+        await _skipOtp(exists, phone);
+        return;
+      }
       final purpose = exists ? 'login' : 'verify';
       final sent = await api.post('/auth/otp/request', {'phone': phone, 'purpose': purpose});
       if (!mounted) return;
       setState(() {
-        _exists = exists;
         _devCode = sent is Map ? sent['dev_code']?.toString() : null;
         _code.clear();
       });
@@ -111,10 +119,28 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _skipOtp(bool exists, String phone) async {
+    final store = StoreScope.read(context);
+    if (exists) {
+      await store.afterLogin(await store.api.post('/public/login-otp', {'phone': phone}));
+      if (!mounted) return;
+      if (store.complete) {
+        HapticFeedback.mediumImpact();
+        showMsg(context, context.t('أهلاً بعودتك', 'Welcome back'));
+        Navigator.of(context).pop(true);
+        return;
+      }
+      _setStep(2);
+      return;
+    }
+    setState(() => _otp = null);
+    _setStep(2);
+  }
+
   Future<void> _resend() async {
     setState(() => _busy = true);
     try {
-      final sent = await StoreScope.read(context).api.post('/auth/otp/request', {'phone': _phone.text.trim(), 'purpose': _exists ? 'login' : 'verify'});
+      final sent = await StoreScope.read(context).api.post('/auth/otp/request', {'phone': _syPhone, 'purpose': _exists ? 'login' : 'verify'});
       if (!mounted) return;
       setState(() => _devCode = sent is Map ? sent['dev_code']?.toString() : null);
       _armWait();
@@ -129,7 +155,8 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
     if (_code.text.trim().length < 4) return;
     setState(() => _busy = true);
     final store = StoreScope.read(context);
-    final phone = _phone.text.trim();
+    final phone = _syPhone;
+    if (phone == null) return;
     try {
       final proof = await store.api.post('/auth/otp/verify', {'phone': phone, 'purpose': _exists ? 'login' : 'verify', 'code': _code.text.trim()});
       final token = '${proof['otp_token']}';
@@ -168,7 +195,7 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
         await store.api.patch('/public/me', {'name': name, 'age': age, 'gender': _gender});
         await store.refreshMe();
       } else {
-        await store.api.post('/public/register', {'name': name, 'age': age, 'gender': _gender, 'phone': _phone.text.trim(), 'otp_token': _otp});
+        await store.api.post('/public/register', {'name': name, 'age': age, 'gender': _gender, 'phone': _syPhone, 'otp_token': _otp});
         await store.refreshMe();
       }
       if (!mounted) return;
@@ -194,7 +221,7 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
     final sub = _step == 0
         ? context.t('رقم جديد ينشئ حساباً، ورقم موجود يسجّل دخولك. بلا كلمة مرور.', 'A new number creates your account. An existing one signs you in. No password.')
         : _step == 1
-            ? context.t('أرسلنا رمزاً من 6 أرقام إلى ${_phone.text.trim()}', 'We sent a 6-digit code to ${_phone.text.trim()}')
+            ? context.t('أرسلنا رمزاً من 6 أرقام إلى ${_syPhone ?? _phone.text}', 'We sent a 6-digit code to ${_syPhone ?? _phone.text}')
             : context.t('الاسم والعمر والجنس مرة واحدة، ثم يصبح الحساب مكتملاً.', 'Name, age and gender, once. Then the account is complete.');
     return Scaffold(
       backgroundColor: dark ? MColors.night : const Color(0xFFFFFBF7),
@@ -255,6 +282,7 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
   }
 
   Widget _phoneStep(BuildContext context, bool dark, Color on) {
+    final valid = _syPhone != null;
     return Column(children: [
       _Panel(
         child: TextField(
@@ -263,12 +291,21 @@ class _AuthFlowState extends State<AuthFlow> with TickerProviderStateMixin {
           keyboardType: TextInputType.phone,
           textDirection: TextDirection.ltr,
           textAlign: TextAlign.center,
+          maxLength: 10,
+          inputFormatters: [SyrianMobileFormatter()],
+          onChanged: (_) => setState(() {}),
           style: TextStyle(fontFamily: MonarchTheme.latin, fontSize: 26, fontWeight: FontWeight.w700, letterSpacing: 1.2, color: on),
-          decoration: _bareField(hint: '09xx xxx xxx', hintStyle: TextStyle(fontFamily: MonarchTheme.latin, color: MColors.faintOf(context), letterSpacing: 1)),
+          decoration: _bareField(hint: '09xxxxxxxx', hintStyle: TextStyle(fontFamily: MonarchTheme.latin, color: MColors.faintOf(context), letterSpacing: 1)),
         ),
       ),
+      const SizedBox(height: 10),
+      Text(
+        context.t('رقم سوري من 10 أرقام يبدأ بـ 09', 'Syrian number: 10 digits starting with 09'),
+        textAlign: TextAlign.center,
+        style: TextStyle(color: valid ? MColors.gold : (dark ? Colors.white54 : MColors.text2), fontSize: 12.5),
+      ),
       const SizedBox(height: 18),
-      _GoldButton(busy: _busy, label: context.t('متابعة', 'Continue'), onTap: _busy ? null : _continuePhone),
+      _GoldButton(busy: _busy, label: context.t('متابعة', 'Continue'), onTap: _busy || !valid ? null : _continuePhone),
     ]);
   }
 

@@ -147,35 +147,37 @@ class _SplashState extends State<_Splash> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     const letters = ['M', 'O', 'N', 'A', 'R', 'C', 'H'];
-    return ColoredBox(
-      color: const Color(0xFF0D0D1A),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(gradient: RadialGradient(center: Alignment(0, -.1), radius: .9, colors: [Color(0xFF1A0B3B), Color(0xFF0D0D1A)])),
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            ScaleTransition(scale: CurvedAnimation(parent: _glow, curve: MMotion.curve), child: const CrownMark(size: 86)),
-            const SizedBox(height: 18),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              textDirection: TextDirection.ltr,
-              children: [
-                for (var i = 0; i < letters.length; i++)
-                  TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: 1),
-                    duration: MMotion.splashExit,
-                    curve: MMotion.curve,
-                    builder: (c, v, _) => Opacity(
-                      opacity: v,
-                      child: Transform.translate(offset: Offset(0, 18 * (1 - v)), child: Text(letters[i], style: const TextStyle(fontFamily: MonarchTheme.display, fontSize: 34, letterSpacing: 6, color: Colors.white, fontWeight: FontWeight.w600))),
+    return Material(
+      child: ColoredBox(
+        color: const Color(0xFF0D0D1A),
+        child: DecoratedBox(
+          decoration: const BoxDecoration(gradient: RadialGradient(center: Alignment(0, -.1), radius: .9, colors: [Color(0xFF1A0B3B), Color(0xFF0D0D1A)])),
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ScaleTransition(scale: CurvedAnimation(parent: _glow, curve: MMotion.curve), child: const CrownMark(size: 86)),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                textDirection: TextDirection.ltr,
+                children: [
+                  for (var i = 0; i < letters.length; i++)
+                    TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: MMotion.splashExit,
+                      curve: MMotion.curve,
+                      builder: (c, v, _) => Opacity(
+                        opacity: v,
+                        child: Transform.translate(offset: Offset(0, 18 * (1 - v)), child: Text(letters[i], style: const TextStyle(fontFamily: MonarchTheme.display, fontSize: 34, letterSpacing: 6, color: Colors.white, fontWeight: FontWeight.w600))),
+                      ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            const SizedBox(width: 140, height: 1, child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x00000000), MColors.gold, Color(0x00000000)])))),
-            const SizedBox(height: 18),
-            Text('THE ULTIMATE OFFERS EXPERIENCE', style: TextStyle(fontFamily: MonarchTheme.latin, fontSize: 11, letterSpacing: 4, color: MColors.gold2.withValues(alpha: .75))),
-          ]),
+                ],
+              ),
+              const SizedBox(height: 18),
+              const SizedBox(width: 140, height: 1, child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0x00000000), MColors.gold, Color(0x00000000)])))),
+              const SizedBox(height: 18),
+              Text('THE ULTIMATE OFFERS EXPERIENCE', style: TextStyle(fontFamily: MonarchTheme.latin, fontSize: 11, letterSpacing: 4, color: MColors.gold2.withValues(alpha: .75))),
+            ]),
+          ),
         ),
       ),
     );

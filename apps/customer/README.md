@@ -4,9 +4,10 @@ Browse offers by area and category, claim QR coupons, favorites, notifications, 
 
 ```bash
 flutter pub get
-flutter run --dart-define=MONARCH_API=http://10.0.2.2:8000          # dev (emulator → local Laravel)
+flutter run                                                        # production API https://monarch.domains
+flutter run --dart-define=MONARCH_API=http://10.0.2.2:8000          # local Laravel via Android emulator
 flutter test                                                       # widget tests with real API fixtures
-flutter build appbundle --release --dart-define=MONARCH_API=https://your-domain.com
+flutter build appbundle --release --dart-define=MONARCH_API=https://monarch.domains
 ```
 
 Shared code lives in `../monarch_core`. Release signing, iOS, Firebase and store publishing: [`../../docs/MOBILE_APPS.md`](../../docs/MOBILE_APPS.md).

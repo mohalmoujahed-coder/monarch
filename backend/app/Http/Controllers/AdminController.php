@@ -712,7 +712,7 @@ class AdminController extends Controller
         $cur = Monarch::getSetting('general', []) ?: []; $b = $r->all(); $next = $cur;
         foreach (['appName', 'supportPhone', 'supportEmail', 'currency'] as $k) if (array_key_exists($k, $b)) $next[$k] = mb_substr((string) $b[$k], 0, 120);
         foreach (['defaultCommission', 'nearbyRadiusKm'] as $k) if (array_key_exists($k, $b)) $next[$k] = max(0, (float) $b[$k]);
-        foreach (['maintenance', 'allowRegistration'] as $k) if (array_key_exists($k, $b)) $next[$k] = (bool) $b[$k];
+        foreach (['maintenance', 'allowRegistration', 'otpEnabled'] as $k) if (array_key_exists($k, $b)) $next[$k] = (bool) $b[$k];
         Monarch::setSetting('general', $next); $this->changed($r, 'settings', 'general', $b);
         return response()->json($next ?: Monarch::obj());
     }

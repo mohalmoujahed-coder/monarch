@@ -6,6 +6,7 @@ export 'src/core/api.dart';
 export 'src/core/theme.dart';
 export 'src/core/i18n.dart';
 export 'src/core/format.dart';
+export 'src/core/phone.dart';
 export 'src/core/geo.dart';
 export 'src/core/settings.dart';
 export 'src/shared/widgets.dart';

@@ -42,6 +42,14 @@ final class Monarch
         DB::statement('INSERT INTO settings(`key`,`value`) VALUES(?,?) ON DUPLICATE KEY UPDATE `value`=VALUES(`value`)', [$k, json_encode($v, JSON_UNESCAPED_UNICODE)]);
     }
 
+    /** SMS OTP screen for the customer app. Admin toggle in general settings; missing key follows MONARCH_REQUIRE_OTP. */
+    public static function otpEnabled(): bool
+    {
+        $st = self::getSetting('general', []) ?: [];
+        if (array_key_exists('otpEnabled', $st)) return (bool) $st['otpEnabled'];
+        return (bool) config('monarch.otp.require_for_signup', true);
+    }
+
     // ───────── request helpers ─────────
     public static function ip(Request $r): string { return (string) $r->ip(); }
     public static function ua(Request $r): string { return mb_substr((string) $r->userAgent(), 0, 200); }
@@ -200,7 +208,7 @@ final class Monarch
                 'v' => $t, 'sections' => array_map(fn ($s) => ['key' => $s->key, 'ar' => $s->ar, 'en' => $s->en, 'visible' => (bool) $s->visible], $sections), 'geo' => $geoOut,
                 'cats' => ['restaurant' => $catList('restaurants'), 'cafe' => $catList('cafes'), 'store' => $catList('products'), 'tourism' => $catList('tourism'), 'tourismSubs' => $tourSubs ?: self::obj()],
                 'banners' => $banners,
-                'settings' => ['nearbyRadiusKm' => $st['nearbyRadiusKm'] ?? 25, 'supportPhone' => $st['supportPhone'] ?? null, 'supportEmail' => $st['supportEmail'] ?? null, 'maintenance' => !empty($st['maintenance'])],
+                'settings' => ['nearbyRadiusKm' => $st['nearbyRadiusKm'] ?? 25, 'supportPhone' => $st['supportPhone'] ?? null, 'supportEmail' => $st['supportEmail'] ?? null, 'maintenance' => !empty($st['maintenance']), 'otpEnabled' => self::otpEnabled()],
             ],
             'vendors' => $vendors,
             'offers' => $offers,

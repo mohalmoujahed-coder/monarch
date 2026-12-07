@@ -68,7 +68,7 @@ class PublicController extends Controller
         $phone = OtpService::normalizePhone($r->input('phone'));
         if (!$phone) return response()->json(['error' => 'invalid'], 400);
         $exists = DB::table('users')->where('role', 'customer')->where('phone', $phone)->whereNull('deleted_at')->exists();
-        return response()->json(['exists' => $exists]);
+        return response()->json(['exists' => $exists, 'otp_enabled' => Monarch::otpEnabled()]);
     }
 
     /** Upgrade the device session after a verify-OTP. No password: name, age and gender finish the account. */
@@ -80,7 +80,7 @@ class PublicController extends Controller
         $age = (int) $r->input('age');
         $gender = (string) $r->input('gender', '');
         if ($name === '' || mb_strlen($name) > 80 || !$phone || $age < 13 || $age > 100 || !in_array($gender, ['male', 'female'], true)) return response()->json(['error' => 'invalid'], 400);
-        if (config('monarch.otp.require_for_signup')) {
+        if (Monarch::otpEnabled()) {
             $p = OtpService::consume($r->input('otp_token'), 'verify');
             if ($p !== $phone) return response()->json(['error' => 'otp_required'], 400);
         }
@@ -111,7 +111,10 @@ class PublicController extends Controller
     public function loginOtp(Request $r)
     {
         $phone = OtpService::normalizePhone($r->input('phone'));
-        if (!$phone || OtpService::consume($r->input('otp_token'), 'login') !== $phone) return response()->json(['error' => 'otp_required'], 400);
+        if (!$phone) return response()->json(['error' => 'invalid'], 400);
+        if (Monarch::otpEnabled() && OtpService::consume($r->input('otp_token'), 'login') !== $phone) {
+            return response()->json(['error' => 'otp_required'], 400);
+        }
         $u = DB::selectOne("SELECT * FROM users WHERE role='customer' AND phone=? AND deleted_at IS NULL", [$phone]);
         Access::logLogin($u, $phone, (bool) $u, $r);
         if (!$u) return response()->json(['error' => 'invalid_credentials'], 401);

@@ -58,9 +58,9 @@ flutter run --dart-define=MONARCH_API=http://10.0.2.2:8000     # Android emulato
 adb reverse tcp:8000 tcp:8000 && flutter run --dart-define=MONARCH_API=http://127.0.0.1:8000
 ```
 
-Cleartext HTTP is allowed only for `10.0.2.2`, `localhost` and `127.0.0.1` (Android network-security config / iOS
-local networking); every other address — including production — must be `https://`.
-See [MOBILE_APPS.md](MOBILE_APPS.md) for release builds.
+Debug/profile Android builds allow HTTP only to `10.0.2.2`, `localhost` and `127.0.0.1`. Release builds refuse
+all HTTP and pin `monarch.domains` to Let's Encrypt ISRG Root X1/X2. The Dart client also drops any request or
+image URL whose host is not `MONARCH_API`. Production must be `https://`. See [MOBILE_APPS.md](MOBILE_APPS.md).
 
 ## 5. Tests
 

@@ -25,7 +25,7 @@ class ReferenceDataSeeder extends Seeder
             $cats = $load('categories');
             usort($cats, fn ($a, $b) => ($a['parent_id'] ? 1 : 0) <=> ($b['parent_id'] ? 1 : 0));
             foreach ($cats as $c) DB::table('categories')->insertOrIgnore($c);
-            DB::table('settings')->insertOrIgnore(['key' => 'general', 'value' => json_encode(['appName' => 'MONARCH', 'supportPhone' => '', 'supportEmail' => '', 'currency' => 'SYP', 'defaultCommission' => 10, 'nearbyRadiusKm' => 25, 'maintenance' => false, 'allowRegistration' => true])]);
+            DB::table('settings')->insertOrIgnore(['key' => 'general', 'value' => json_encode(['appName' => 'MONARCH', 'supportPhone' => '', 'supportEmail' => '', 'currency' => 'SYP', 'defaultCommission' => 10, 'nearbyRadiusKm' => 25, 'maintenance' => false, 'allowRegistration' => true, 'otpEnabled' => true])]);
             foreach ([['2026-11-24-geo-b6-b7', 'B6 دير خبية · B7 ضاحية قدسيا + مدينة عدرا الصناعية (included in reference data)'], ['2026-11-24-categories-spec', 'spec categories (included in reference data)']] as [$id, $note])
                 DB::table('schema_migrations')->insertOrIgnore(['id' => $id, 'applied_at' => (int) (microtime(true) * 1000), 'note' => $note]);
         });

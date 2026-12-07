@@ -11,10 +11,9 @@ Minimum: Android 7.0 (API 24 — the Flutter 3.35 minimum), iOS 13. Target: Andr
 The API address is compiled in with `--dart-define=MONARCH_API=…` (default `http://10.0.2.2:8000` = emulator → dev PC).
 
 ## Included TEST builds (`builds/`)
-`MONARCH-customer-TEST-release-debugsigned.apk` and `MONARCH-merchant-TEST-release-debugsigned.apk` are release-mode
-builds pointing to `http://10.0.2.2:8000` (Android emulator + local server) and **signed with the debug key**.
-They are for testing only — Google Play rejects them and they cannot be upgraded by a store build. Build your own
-production APK/AAB as below.
+Local emulator testing uses `flutter run` (debug): HTTP is allowed only to `10.0.2.2` / `localhost`. Release
+builds block all HTTP and pin `monarch.domains` to Let's Encrypt, so a release APK cannot talk to
+`http://10.0.2.2:8000`. Production APKs must use `--dart-define=MONARCH_API=https://monarch.domains`.
 
 ## 1. Production Android build
 
