@@ -1,0 +1,32 @@
+# secrets — never commit / ship
+backend/.env
+**/key.properties
+*.jks
+*.keystore
+**/google-services.json
+**/GoogleService-Info.plist
+*firebase*adminsdk*.json
+# dependencies & build output
+backend/vendor/
+web/node_modules/
+web/dist*/
+apps/*/build/
+apps/*/.dart_tool/
+apps/*/android/.gradle/
+apps/*/android/build/
+*.hprof
+apps/*/ios/Pods/
+builds/*.apk
+# runtime data
+backend/storage/logs/*
+backend/storage/app/backups/*
+backend/storage/app/private/*
+backend/storage/framework/cache/data/*
+backend/storage/framework/sessions/*
+backend/storage/framework/views/*
+backend/bootstrap/cache/*.php
+backend/public/uploads/*
+!backend/public/uploads/.gitkeep
+qa/
+tests/load/fixtures.json
+tests/load/results/

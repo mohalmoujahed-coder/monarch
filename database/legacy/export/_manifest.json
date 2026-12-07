@@ -1,0 +1,29 @@
+{
+ "source": "monarch-demo-sqlite.db",
+ "exported_at": "2026-11-26T03:55:59.653Z",
+ "counts": {
+  "geo": 338,
+  "sections": 4,
+  "categories": 54,
+  "merchants": 37,
+  "branches": 38,
+  "users": 1459,
+  "sessions": 47,
+  "login_log": 61,
+  "audit_log": 14,
+  "offers": 53,
+  "claims": 14223,
+  "transactions": 9653,
+  "payouts": 34,
+  "events": 127877,
+  "favorites": 7242,
+  "reviews": 143,
+  "banners": 2,
+  "notifications": 3,
+  "notification_reads": 6,
+  "tickets": 5,
+  "ticket_messages": 5,
+  "settings": 2,
+  "schema_migrations": 2
+ }
+}
