@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 use App\Services\Monetization\BillingService;
 use App\Services\Monetization\EntitlementService;
 use App\Services\Monetization\InvoiceReportService;
+use App\Services\Monetization\OutboxService;
+use App\Services\Monetization\RolloutService;
 use App\Services\Monetization\SubscriptionService;
 use App\Support\Monarch;
 use App\Support\Monetization;
@@ -174,22 +176,49 @@ class AdminMonetizationController extends Controller
         $mid = (int) $r->input('merchant_id'); $pid = (int) $r->input('plan_id');
         if (!$mid || !$pid) return $this->bad();
         try {
-            $s = SubscriptionService::request($mid, $pid, $this->me($r)->id, (bool) ($r->input('allow_trial', true)));
-            if ($r->input('enforce')) DB::table('merchants')->where('id', $mid)->update(['subscription_enforced' => 1]);
-            return response()->json(['id' => $s->id, 'status' => $s->status]);
+            $s = SubscriptionService::request($mid, $pid, $this->me($r)->id, (bool) ($r->input('allow_trial', true)), true);
+            if ($r->input('enforce')) {
+                try { RolloutService::enable($mid, $this->me($r)->id, (string) $r->input('reason', '')); }
+                catch (\RuntimeException $e) {
+                    return response()->json(['id' => $s->id, 'status' => $s->status, 'enforced' => false, 'error' => $e->getMessage()], 409);
+                }
+            }
+            return response()->json(['id' => $s->id, 'status' => $s->status, 'enforced' => Monetization::isEnforced($mid)]);
         } catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 409); }
     }
 
-    public function activate($id)
+    public function activate($id, Request $r)
     {
-        try { SubscriptionService::activate((int) $id, $this->me($r = request())->id); return response()->json(['ok' => true]); }
+        $reason = trim((string) $r->input('reason', ''));
+        if ($reason === '') return $this->bad('reason_required');
+        $s = DB::selectOne('SELECT * FROM merchant_subscriptions WHERE id=?', [$id]);
+        if (!$s) return $this->bad('not_found', 404);
+        if ($s->status === 'pending') {
+            $open = DB::selectOne("SELECT id FROM subscription_invoices WHERE subscription_id=? AND status IN ('issued','pending_payment','overdue') LIMIT 1", [$s->id]);
+            if ($open) return $this->bad('unpaid_invoice', 409);
+        }
+        try { SubscriptionService::activate((int) $id, $this->me($r)->id, null, $reason); return response()->json(['ok' => true]); }
         catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 409); }
     }
 
     public function suspend($id, Request $r)
     {
-        SubscriptionService::cancel((int) $id, $this->me($r)->id, $r->input('reason'), true);
-        return response()->json(['ok' => true]);
+        try { SubscriptionService::suspend((int) $id, $this->me($r)->id, $r->input('reason')); return response()->json(['ok' => true]); }
+        catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 409); }
+    }
+
+    public function restore($id, Request $r)
+    {
+        try { SubscriptionService::restore((int) $id, $this->me($r)->id); return response()->json(['ok' => true]); }
+        catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 409); }
+    }
+
+    public function cancel($id, Request $r)
+    {
+        try {
+            SubscriptionService::cancel((int) $id, $this->me($r)->id, $r->input('reason'), true);
+            return response()->json(['ok' => true]);
+        } catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 409); }
     }
 
     public function changePlan($id, Request $r)
@@ -213,39 +242,93 @@ class AdminMonetizationController extends Controller
 
     public function extend($id, Request $r)
     {
-        $days = max(1, (int) $r->input('days', 30));
-        $s = DB::selectOne('SELECT * FROM merchant_subscriptions WHERE id=?', [$id]);
-        if (!$s) return $this->bad('not_found', 404);
-        $end = (int) $s->current_period_ends_at + $days * 86400000;
-        DB::table('merchant_subscriptions')->where('id', $id)->update(['current_period_ends_at' => $end, 'status' => 'active', 'updated_at' => Monarch::now()]);
-        Monetization::audit($this->me($r)->id, 'subscription', $id, 'extend', ['ends' => $s->current_period_ends_at], ['ends' => $end], $r->input('reason'));
-        return response()->json(['ok' => true]);
+        try {
+            SubscriptionService::extend((int) $id, $this->me($r)->id, (int) $r->input('days', 30), (string) $r->input('reason', ''));
+            return response()->json(['ok' => true]);
+        } catch (\RuntimeException $e) {
+            $code = $e->getMessage() === 'not_found' ? 404 : 409;
+            if ($e->getMessage() === 'reason_required') $code = 400;
+            return $this->bad($e->getMessage(), $code);
+        }
     }
 
     public function override($id, Request $r)
     {
         $s = DB::selectOne('SELECT * FROM merchant_subscriptions WHERE id=?', [$id]);
         if (!$s) return $this->bad('not_found', 404);
-        $fid = Monetization::featureId((string) $r->input('feature_key'));
-        if (!$fid || empty($r->input('reason'))) return $this->bad();
+        $key = (string) $r->input('feature_key');
+        $fid = Monetization::featureId($key);
+        $reason = trim((string) $r->input('reason', ''));
+        if (!$fid || $reason === '') return $this->bad();
+        $block = !empty($r->input('security_block'));
+        $extra = $r->exists('extra_units') ? (int) $r->input('extra_units') : null;
+        if (!$block && $extra !== null && $extra <= 0) return $this->bad('invalid_extra');
+        $baseEnt = EntitlementService::get((int) $s->merchant_id, $key);
+        $base = (int) ($baseEnt['base'] ?? $baseEnt['value'] ?? 0);
+        $final = $extra !== null ? $base + $extra : (int) ($r->input('value') ?? $base);
         $oid = DB::table('merchant_subscription_overrides')->insertGetId([
             'merchant_id' => $s->merchant_id, 'feature_id' => $fid,
-            'override_value' => Monetization::pack($r->input('mode', 'limited'), $r->input('value')),
+            'override_value' => Monetization::pack($r->input('mode', 'limited'), $extra !== null ? $final : $r->input('value')),
+            'extra_units' => $extra, 'base_value_snapshot' => $extra !== null ? $base : null, 'final_value' => $extra !== null ? $final : null,
             'starts_at' => Monarch::now(), 'ends_at' => $r->input('ends_at'),
-            'reason' => $r->input('reason'), 'security_block' => !empty($r->input('security_block')) ? 1 : 0,
+            'reason' => $reason, 'security_block' => $block ? 1 : 0,
             'created_by' => $this->me($r)->id, 'created_at' => Monarch::now(),
         ]);
-        Monetization::audit($this->me($r)->id, 'override', $oid, 'create', null, $r->all(), $r->input('reason'));
-        return response()->json(['id' => $oid]);
+        Monetization::audit($this->me($r)->id, 'override', $oid, 'create', ['base' => $base], ['extra' => $extra, 'final' => $final, 'feature' => $key], $reason);
+        return response()->json(['id' => $oid, 'base' => $base, 'extra' => $extra, 'final' => $final]);
     }
 
     public function enforce(Request $r)
     {
         $mid = (int) $r->input('merchant_id');
-        DB::table('merchants')->where('id', $mid)->update(['subscription_enforced' => $r->input('on') ? 1 : 0]);
-        Monetization::audit($this->me($r)->id, 'merchant', $mid, 'enforce', null, ['on' => (bool) $r->input('on')]);
-        Monarch::bustCatalog();
-        return response()->json(['ok' => true]);
+        if (!$mid) return $this->bad();
+        try {
+            if ($r->input('on')) RolloutService::enable($mid, $this->me($r)->id, (string) $r->input('reason', ''));
+            else RolloutService::disable($mid, $this->me($r)->id, (string) $r->input('reason', 'rollback'));
+            return response()->json(['ok' => true, 'enforced' => Monetization::isEnforced($mid)]);
+        } catch (\RuntimeException $e) {
+            $code = $e->getMessage() === 'reason_required' ? 400 : ($e->getMessage() === 'not_found' ? 404 : 409);
+            return $this->bad($e->getMessage(), $code);
+        }
+    }
+
+    public function rolloutIndex()
+    {
+        return response()->json(RolloutService::compatibilityMerchants());
+    }
+
+    public function rolloutWatch()
+    {
+        return response()->json(RolloutService::watch());
+    }
+
+    public function rolloutShow($merchantId)
+    {
+        try { return response()->json(RolloutService::inspect((int) $merchantId, request()->query('plan_id') ? (int) request()->query('plan_id') : null)); }
+        catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 404); }
+    }
+
+    public function rolloutSchedule(Request $r)
+    {
+        $mid = (int) $r->input('merchant_id');
+        $at = (int) $r->input('scheduled_at');
+        if (!$mid || !$at) return $this->bad();
+        try {
+            RolloutService::schedule($mid, $at, $r->input('plan_id') ? (int) $r->input('plan_id') : null, $this->me($r)->id, $r->input('notes'));
+            return response()->json(RolloutService::inspect($mid));
+        } catch (\RuntimeException $e) {
+            return $this->bad($e->getMessage(), $e->getMessage() === 'not_found' ? 404 : 409);
+        }
+    }
+
+    public function rolloutPilot(Request $r)
+    {
+        $mid = (int) $r->input('merchant_id');
+        if (!$mid) return $this->bad();
+        try {
+            RolloutService::setPilot($mid, (bool) $r->input('on', true));
+            return response()->json(RolloutService::inspect($mid));
+        } catch (\RuntimeException $e) { return $this->bad($e->getMessage(), 404); }
     }
 
     public function invoices(Request $r)
@@ -263,7 +346,7 @@ class AdminMonetizationController extends Controller
         $amt = (int) ($r->input('amount') ?? ($plan->price ?? 0));
         if ($amt <= 0) return $this->bad('invalid');
         $kind = (string) ($r->input('kind') ?: 'subscription');
-        if (!in_array($kind, ['subscription', 'upgrade', 'addon', 'adjustment'], true)) $kind = 'subscription';
+        if (!in_array($kind, ['subscription', 'upgrade', 'addon', 'adjustment', 'renewal', 'trial_conversion'], true)) $kind = 'subscription';
         $inv = BillingService::issue((int) $s->merchant_id, (int) $s->id, $amt, $kind, (int) $s->current_period_starts_at, (int) $s->current_period_ends_at, ['plan' => $plan->slug ?? null, 'admin' => true]);
         Monetization::audit($this->me($r)->id, 'invoice', $inv, 'issue', null, ['amount' => $amt, 'subscription_id' => (int) $s->id]);
         return response()->json(['id' => $inv, 'amount' => $amt]);
@@ -383,7 +466,11 @@ class AdminMonetizationController extends Controller
 
     public function replayOutbox($id, Request $r)
     {
-        DB::table('system_outbox')->where('id', $id)->update(['status' => 'pending', 'available_at' => Monarch::now()]);
+        try {
+            OutboxService::replay((int) $id);
+        } catch (\RuntimeException $e) {
+            return $this->bad($e->getMessage(), 404);
+        }
         Monetization::audit($this->me($r)->id, 'outbox', $id, 'replay', null, null);
         return response()->json(['ok' => true]);
     }

@@ -10,7 +10,7 @@ const ago = (ts, lang) => { const m = Math.max(1, Math.round((Date.now() - ts) /
 
 export function Favorites() {
   const { t, favs, goTab } = useApp()
-  const list = OFFERS.filter(o => favs.has(o.id))
+  const list = OFFERS.filter(o => favs.has(o.id) && (o.expires || o.endsAt || 0) > Date.now())
   return (
     <motion.div className="scroll favs" layoutScroll>
       <div className="page-head pad">

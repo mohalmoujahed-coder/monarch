@@ -16,9 +16,28 @@ class OffersScreen extends StatefulWidget {
 class _OffersScreenState extends State<OffersScreen> {
   late Future<List> _f = _load();
   List _branches = const [];
+  int? _remaining;
+  int? _monthlyLeft;
+  bool _writeBlocked = false;
   Future<List> _load() async {
-    final r = await Future.wait([context.api.get('/merchant/offers'), context.api.get('/merchant/branches')]);
+    final r = await Future.wait([
+      context.api.get('/merchant/offers'),
+      context.api.get('/merchant/branches'),
+      context.api.get('/merchant/subscription'),
+    ]);
     _branches = r[1] as List;
+    final sub = r[2] is Map ? Map<String, dynamic>.from(r[2] as Map) : <String, dynamic>{};
+    final st = sub['subscription'] is Map ? '${(sub['subscription'] as Map)['status']}' : '';
+    _writeBlocked = ['pending', 'grace', 'suspended'].contains(st);
+    if (sub['enforced'] == true) {
+      final slot = (sub['usage'] is Map ? sub['usage']['offers.active.limit'] : null);
+      final monthly = (sub['usage'] is Map ? sub['usage']['offers.monthly.created.limit'] : null);
+      _remaining = slot is Map ? (slot['remaining'] as num?)?.toInt() : null;
+      _monthlyLeft = monthly is Map ? (monthly['remaining'] as num?)?.toInt() : null;
+    } else {
+      _remaining = null;
+      _monthlyLeft = null;
+    }
     return r[0] as List;
   }
 
@@ -43,7 +62,7 @@ class _OffersScreenState extends State<OffersScreen> {
   Widget build(BuildContext context) {
     final s = SessionScope.of(context);
     final ar = context.isAr;
-    final canCreate = s.storeAllows('create_offers');
+    final canCreate = !_writeBlocked && s.storeAllows('create_offers') && (_remaining == null || _remaining! > 0) && (_monthlyLeft == null || _monthlyLeft! > 0);
     return Scaffold(
       floatingActionButton: canCreate ? FloatingActionButton.extended(onPressed: () => _edit(), icon: const Icon(Icons.add), label: Text(context.t('عرض جديد', 'New offer'))) : null,
       body: RefreshIndicator(
@@ -81,8 +100,8 @@ class _OffersScreenState extends State<OffersScreen> {
                               itemBuilder: (_) => [
                                 PopupMenuItem(value: 'edit', child: Text(context.t('تعديل', 'Edit'))),
                                 if (o['status'] == 'active') PopupMenuItem(value: 'pause', child: Text(context.t('إيقاف مؤقت', 'Pause'))),
-                                if (o['status'] == 'paused') PopupMenuItem(value: 'resume', child: Text(context.t('استئناف', 'Resume'))),
-                                if (o['status'] == 'draft' || o['status'] == 'rejected') PopupMenuItem(value: 'submit', child: Text(context.t('إرسال للمراجعة', 'Submit for review'))),
+                                if (o['status'] == 'paused' && !_writeBlocked) PopupMenuItem(value: 'resume', child: Text(context.t('استئناف', 'Resume'))),
+                                if ((o['status'] == 'draft' || o['status'] == 'rejected') && !_writeBlocked) PopupMenuItem(value: 'submit', child: Text(context.t('إرسال للمراجعة', 'Submit for review'))),
                                 PopupMenuItem(value: 'delete', child: Text(context.t('حذف', 'Delete'), style: const TextStyle(color: MColors.red))),
                               ],
                             ),

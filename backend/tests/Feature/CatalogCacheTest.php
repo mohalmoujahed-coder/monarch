@@ -13,6 +13,38 @@ class CatalogCacheTest extends TestCase
 {
     use DatabaseTransactions;
 
+    private function seedLiveOffer(): array
+    {
+        $t = Monarch::now();
+        $mid = DB::table('merchants')->where('slug', 'yasmin')->value('id');
+        if (!$mid) {
+            $mid = DB::table('merchants')->insertGetId([
+                'slug' => 'yasmin', 'type' => 'restaurant', 'name_ar' => 'ياسمين', 'name_en' => 'Yasmin',
+                'status' => 'active', 'commission_rate' => 2, 'created_at' => $t, 'approved_at' => $t,
+            ]);
+        }
+        $bid = DB::table('branches')->where('merchant_id', $mid)->value('id')
+            ?: DB::table('branches')->insertGetId(['merchant_id' => $mid, 'name_ar' => 'رئيسي', 'name_en' => 'Main', 'active' => 1, 'created_at' => $t]);
+        $oid = DB::table('offers')->insertGetId([
+            'slug' => 'cacheo' . $t . random_int(10, 99), 'merchant_id' => $mid, 'branch_id' => $bid,
+            'title_ar' => 'عرض كاش', 'title_en' => 'Cache', 'old_price' => 20000, 'price' => 10000,
+            'starts_at' => $t - 1000, 'ends_at' => $t + 86400000 * 30, 'status' => 'active', 'created_at' => $t, 'updated_at' => $t,
+        ]);
+        DB::table('offers')->where('id', $oid)->update(['slug' => 'c' . $oid]);
+        Monarch::bustCatalog();
+        return ['mid' => $mid, 'oid' => $oid, 'slug' => 'c' . $oid];
+    }
+
+    private function admin(): string
+    {
+        $t = Monarch::now();
+        $id = DB::table('users')->insertGetId([
+            'role' => 'super_admin', 'name' => 'A', 'email' => 'cca' . $t . '@t.sy', 'password_hash' => 'x',
+            'status' => 'active', 'is_owner' => 1, 'created_at' => $t,
+        ]);
+        return User::query()->find($id)->createToken('phpunit')->plainTextToken;
+    }
+
     private function customer(): string
     {
         $r = $this->postJson('/api/public/session', ['device' => 'phpunit-' . uniqid()])->assertOk();
@@ -25,6 +57,7 @@ class CatalogCacheTest extends TestCase
 
     public function test_ordinary_claim_keeps_the_catalog_structure_cache(): void
     {
+        $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         DB::table('offers')->where('slug', $offer['id'])->update(['max_claims' => null]);
         Cache::put('monarch.catalog.structure', ['sentinel' => true], 300);
@@ -38,6 +71,7 @@ class CatalogCacheTest extends TestCase
 
     public function test_selling_out_forgets_only_the_availability_cache(): void
     {
+        $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         $row = DB::table('offers')->where('slug', $offer['id'])->first();
         $sold = DB::table('claims')->where('offer_id', $row->id)->count();
@@ -54,6 +88,7 @@ class CatalogCacheTest extends TestCase
 
     public function test_review_does_not_rebuild_the_catalog(): void
     {
+        $this->seedLiveOffer();
         $session = $this->postJson('/api/public/session', ['device' => 'phpunit-' . uniqid()])->assertOk();
         $token = $session->json('token');
         $userId = $session->json('user.id');
@@ -72,8 +107,15 @@ class CatalogCacheTest extends TestCase
 
     public function test_rejected_claim_does_not_touch_the_availability_cache(): void
     {
+        $seed = $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         $row = DB::table('offers')->where('slug', $offer['id'])->first();
+        $cust = $this->postJson('/api/public/session', ['device' => 'phpunit-fill-' . uniqid()])->assertOk();
+        $uid = $cust->json('user.id');
+        DB::table('claims')->insert([
+            'code' => 'MON-FL' . strtoupper(substr(uniqid(), -6)), 'offer_id' => $row->id, 'user_id' => $uid,
+            'merchant_id' => $seed['mid'], 'status' => 'claimed', 'created_at' => Monarch::now(),
+        ]);
         $sold = DB::table('claims')->where('offer_id', $row->id)->count();
         DB::table('offers')->where('id', $row->id)->update(['max_claims' => $sold]);
         Cache::put('monarch.catalog.structure', ['sentinel' => true], 300);
@@ -88,6 +130,7 @@ class CatalogCacheTest extends TestCase
 
     public function test_exception_before_commit_keeps_the_cache_and_drops_the_claim(): void
     {
+        $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         $row = DB::table('offers')->where('slug', $offer['id'])->first();
         DB::table('offers')->where('id', $row->id)->update(['max_claims' => null]);
@@ -114,12 +157,13 @@ class CatalogCacheTest extends TestCase
 
     public function test_cancel_forgets_availability_and_keeps_structure(): void
     {
+        $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         $code = $this->withToken($this->customer())->postJson('/api/public/claims', ['offer' => $offer['id']])->assertOk()->json('code');
         $id = DB::table('claims')->where('code', $code)->value('id');
         Cache::put('monarch.catalog.structure', ['sentinel' => true], 300);
         Cache::put('monarch.catalog.counts', ['sentinel' => true], 15);
-        $owner = User::query()->where('email', 'owner@monarch.app')->firstOrFail()->createToken('phpunit')->plainTextToken;
+        $owner = $this->admin();
 
         $this->withToken($owner)->patchJson('/api/admin/claims/' . $id, ['reason' => 'اختبار'])->assertOk();
 
@@ -129,6 +173,7 @@ class CatalogCacheTest extends TestCase
 
     public function test_rebuilt_counter_matches_committed_claims_not_the_stale_cache(): void
     {
+        $this->seedLiveOffer();
         $offer = $this->getJson('/api/public/bootstrap')->assertOk()->json('offers')[0];
         $row = DB::table('offers')->where('slug', $offer['id'])->first();
         DB::table('offers')->where('id', $row->id)->update(['max_claims' => null]);

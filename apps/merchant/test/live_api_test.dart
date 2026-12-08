@@ -35,14 +35,16 @@ void main() {
     final lookup = await m.api.get('/merchant/claims/$code');
     expect(lookup['status'], 'claimed');
     expect(lookup['price'], offer['price']);
+    final branches = await m.api.get('/merchant/branches') as List;
+    final branchId = (branches.first as Map)['id'];
 
-    final r = await m.api.post('/merchant/redeem', {'code': code});
+    final r = await m.api.post('/merchant/redeem', {'code': code, 'branch_id': branchId});
     expect(r['ok'], isTrue);
     expect(r['gross'], offer['price']);
     expect(r['commission'], greaterThan(0));
 
     // double use is blocked by the server
-    await expectLater(m.api.post('/merchant/redeem', {'code': code}), throwsA(isA<ApiException>().having((e) => e.status, 'status', 409).having((e) => e.code, 'code', 'already_redeemed')));
+    await expectLater(m.api.post('/merchant/redeem', {'code': code, 'branch_id': branchId}), throwsA(isA<ApiException>().having((e) => e.status, 'status', 409).having((e) => e.code, 'code', 'already_redeemed')));
     final after = await m.api.get('/merchant/claims/$code');
     expect(after['status'], 'redeemed');
 
@@ -56,7 +58,7 @@ void main() {
     await expectLater(other.api.get('/merchant/claims/$code'), throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)));
 
     // unknown / forged codes
-    await expectLater(m.api.post('/merchant/redeem', {'code': 'MON-ZZZZ-ZZZZ'}), throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)));
+    await expectLater(m.api.post('/merchant/redeem', {'code': 'MON-ZZZZ-ZZZZ', 'branch_id': branchId}), throwsA(isA<ApiException>().having((e) => e.status, 'status', 404)));
     await m.logout();
     expect(m.loggedIn, isFalse);
   }, skip: live ? false : 'set --dart-define=MONARCH_API=http://127.0.0.1:8000 to run against a local server');

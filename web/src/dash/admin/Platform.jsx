@@ -177,7 +177,7 @@ const PERM_GROUPS = T => [
   [T('لوحة التحكم', 'Dashboard'), [['dashboard.view', T('عرض الإحصائيات', 'View analytics')]]],
   [T('المستخدمون', 'Users'), [['users.view', T('عرض المستخدمين', 'View users')], ['users.manage', T('حظر / تعطيل', 'Ban / disable')]]],
   [T('التجار', 'Merchants'), [['merchants.view', T('عرض التجار', 'View merchants')], ['merchants.manage', T('إضافة / تعديل / قبول', 'Add / edit / approve')]]],
-  [T('العروض', 'Offers'), [['offers.view', T('عرض العروض', 'View offers')], ['offers.manage', T('إدارة العروض', 'Manage offers')], ['offers.approve', T('الموافقة على العروض', 'Approve offers')]]],
+  [T('العروض', 'Offers'), [['offers.view', T('عرض العروض', 'View offers')], ['offers.manage', T('إدارة العروض', 'Manage offers')], ['offers.approve', T('الموافقة على العروض', 'Approve offers')], ['offers.override_quota', T('تجاوز حصة عرض لمرة واحدة', 'One-shot offer quota override')]]],
   [T('المحتوى', 'Content'), [['categories.manage', T('الأقسام والتصنيفات', 'Sections & categories')], ['geo.manage', T('المناطق الجغرافية', 'Geography')], ['ads.manage', T('الإعلانات', 'Ads')], ['notifications.send', T('إرسال الإشعارات', 'Send notifications')]]],
   [T('المالية', 'Finance'), [['finance.view', T('عرض المالية', 'View finance')], ['finance.manage', T('تسجيل الدفعات', 'Record payments')]]],
   [T('الاشتراكات والولاء', 'Subscriptions & loyalty'), [

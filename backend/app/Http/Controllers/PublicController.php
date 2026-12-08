@@ -136,7 +136,12 @@ class PublicController extends Controller
     public function me(Request $r)
     {
         if (!($u = $this->cust($r))) return $this->unauth();
-        $favs = array_column(DB::select('SELECT o.slug FROM favorites f JOIN offers o ON o.id=f.offer_id WHERE f.user_id=? ORDER BY f.created_at DESC', [$u->id]), 'slug');
+        $now = Monarch::now();
+        $hidden = \App\Services\Monetization\VisibilityService::hiddenMerchantIds();
+        $favs = [];
+        foreach (DB::select("SELECT o.slug, o.merchant_id FROM favorites f JOIN offers o ON o.id=f.offer_id WHERE f.user_id=? AND o.status='active' AND o.starts_at<=? AND o.ends_at>? ORDER BY f.created_at DESC", [$u->id, $now, $now]) as $row) {
+            if (!isset($hidden[(int) $row->merchant_id])) $favs[] = $row->slug;
+        }
         $claims = DB::select('SELECT c.code, c.status, c.created_at, c.redeemed_at, o.ends_at expires, o.slug offer, CAST(o.old_price AS SIGNED)-CAST(o.price AS SIGNED) saved, m.name_ar, m.name_en, o.title_ar, o.title_en
             FROM claims c JOIN offers o ON o.id=c.offer_id JOIN merchants m ON m.id=c.merchant_id WHERE c.user_id=? ORDER BY c.created_at DESC LIMIT 100', [$u->id]);
         $saved = 0;
@@ -229,17 +234,27 @@ class PublicController extends Controller
         $m = DB::selectOne('SELECT * FROM merchants WHERE id=?', [$o->merchant_id]);
         if (!$m || $m->status !== 'active') return response()->json(['error' => 'unavailable'], 404);
         if (!\App\Services\Monetization\VisibilityService::isPublic((int) $m->id)) return response()->json(['error' => 'unavailable'], 404);
+        try {
         $res = DB::transaction(function () use ($o, $u, $t) {
             DB::selectOne('SELECT id FROM offers WHERE id=? FOR UPDATE', [$o->id]); // serialise claims per offer (max_claims cannot be exceeded)
-            $existing = DB::selectOne("SELECT * FROM claims WHERE offer_id=? AND user_id=? AND status='claimed'", [$o->id, $u->id]);
-            if ($existing) return ['code' => $existing->code, 'expires' => $o->ends_at, 'existing' => true];
+            $prior = DB::selectOne('SELECT id, code, status FROM claims WHERE offer_id=? AND user_id=? LIMIT 1', [$o->id, $u->id]);
+            if ($prior) throw new \RuntimeException('already_claimed');
             if ($o->max_claims && DB::table('claims')->where('offer_id', $o->id)->count() >= $o->max_claims) return null;
             do { $code = $this->genCode(); } while (DB::table('claims')->where('code', $code)->exists());
             $branch = DB::table('branches')->where('merchant_id', $o->merchant_id)->orderBy('id')->value('id');
-            DB::table('claims')->insert(['code' => $code, 'offer_id' => $o->id, 'user_id' => $u->id, 'merchant_id' => $o->merchant_id, 'branch_id' => $o->branch_id ?: $branch, 'status' => 'claimed', 'created_at' => $t]);
+            $cid = DB::table('claims')->insertGetId(['code' => $code, 'offer_id' => $o->id, 'user_id' => $u->id, 'merchant_id' => $o->merchant_id, 'branch_id' => $o->branch_id ?: $branch, 'status' => 'claimed', 'created_at' => $t]);
+            try {
+                DB::table('offer_user_claim_locks')->insert(['offer_id' => $o->id, 'user_id' => $u->id, 'canonical_claim_id' => $cid, 'created_at' => $t]);
+            } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+                throw new \RuntimeException('already_claimed');
+            }
             $soldOut = (bool) ($o->max_claims && DB::table('claims')->where('offer_id', $o->id)->count() >= $o->max_claims);
             return ['code' => $code, 'expires' => $o->ends_at, 'sold_out' => $soldOut];
         });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'already_claimed') return response()->json(['error' => 'already_claimed'], 409);
+            throw $e;
+        }
         if (!$res) return response()->json(['error' => 'sold_out'], 409);
         $soldOut = !empty($res['sold_out']);
         unset($res['sold_out']);
@@ -268,9 +283,19 @@ class PublicController extends Controller
     public function notifications(Request $r)
     {
         if (!($u = $this->cust($r))) return $this->unauth();
+        $now = Monarch::now();
+        $hidden = \App\Services\Monetization\VisibilityService::hiddenMerchantIds();
+        $notes = $this->userNotifs($u);
         $offers = [];
-        foreach (DB::select('SELECT id, slug FROM offers') as $o) $offers[$o->id] = $o->slug;
-        return response()->json(array_map(fn ($n) => ['id' => $n->id, 'kind' => $n->kind, 'title' => ['ar' => $n->title_ar, 'en' => $n->title_en ?: $n->title_ar], 'body' => ['ar' => $n->body_ar, 'en' => $n->body_en ?: $n->body_ar], 'offer' => $offers[$n->offer_id] ?? null, 'at' => $n->created_at, 'read' => (bool) $n->read_at], $this->userNotifs($u)));
+        $ids = array_values(array_unique(array_filter(array_map(fn ($n) => (int) ($n->offer_id ?? 0), $notes))));
+        if ($ids) {
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            foreach (DB::select("SELECT id, slug, merchant_id, status, starts_at, ends_at FROM offers WHERE id IN ($ph)", $ids) as $o) {
+                $live = $o->status === 'active' && (int) $o->starts_at <= $now && (int) $o->ends_at > $now && !isset($hidden[(int) $o->merchant_id]);
+                $offers[(int) $o->id] = $live ? $o->slug : null;
+            }
+        }
+        return response()->json(array_map(fn ($n) => ['id' => $n->id, 'kind' => $n->kind, 'title' => ['ar' => $n->title_ar, 'en' => $n->title_en ?: $n->title_ar], 'body' => ['ar' => $n->body_ar, 'en' => $n->body_en ?: $n->body_ar], 'offer' => $offers[$n->offer_id] ?? null, 'at' => $n->created_at, 'read' => (bool) $n->read_at], $notes));
     }
     public function notificationsRead(Request $r)
     {

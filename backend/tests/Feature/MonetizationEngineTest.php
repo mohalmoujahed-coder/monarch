@@ -52,7 +52,7 @@ class MonetizationEngineTest extends TestCase
         $c = $this->customer();
         $offer = DB::table('offers')->where('id', $m['oid'])->first();
         $code = $this->withToken($c['token'])->postJson('/api/public/claims', ['offer' => $offer->slug])->assertOk()->json('code');
-        $r = $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code])->assertOk();
+        $r = $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $m['bid']])->assertOk();
         $this->assertSame(10000, $r->json('gross'));
         $this->assertSame(200, $r->json('commission'));
         $claimId = DB::table('claims')->where('code', $code)->value('id');
@@ -80,7 +80,7 @@ class MonetizationEngineTest extends TestCase
         $this->withToken($c['token'])->postJson('/api/public/claims', ['offer' => $slug])->assertOk();
         $this->assertSame(0, (int) DB::table('loyalty_transactions')->where('user_id', $c['id'])->count());
         $code = DB::table('claims')->where('user_id', $c['id'])->value('code');
-        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code])->assertOk();
+        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $m['bid']])->assertOk();
         $this->assertSame(0, (int) DB::table('loyalty_transactions')->where('type', 'earn')->count());
         $out = DB::table('system_outbox')->where('idempotency_key', 'loyalty_earn:' . DB::table('claims')->where('code', $code)->value('id'))->first();
         $this->assertNotNull($out);
@@ -134,13 +134,13 @@ class MonetizationEngineTest extends TestCase
         $c = $this->customer();
         $slug = DB::table('offers')->where('id', $m['oid'])->value('slug');
         $code = $this->withToken($c['token'])->postJson('/api/public/claims', ['offer' => $slug])->assertOk()->json('code');
-        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code])->assertOk();
+        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $m['bid']])->assertOk();
         $claimId = DB::table('claims')->where('code', $code)->value('id');
         $this->withToken($m['token'])->postJson('/api/merchant/invoice-reports', ['claim_id' => $claimId, 'invoice_amount' => 999999])->assertOk();
         OutboxService::processBatch(10);
         $this->assertSame(200, (int) DB::table('transactions')->where('claim_id', $claimId)->value('commission'));
         $this->assertSame(50, (int) DB::table('loyalty_transactions')->where('claim_id', $claimId)->value('points'));
-        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code])->assertStatus(409)->assertJsonPath('error', 'already_redeemed');
+        $this->withToken($m['token'])->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $m['bid']])->assertStatus(409)->assertJsonPath('error', 'already_redeemed');
         $this->assertSame(1, (int) DB::table('transactions')->where('claim_id', $claimId)->count());
         $this->assertSame(1, (int) DB::table('loyalty_transactions')->where('claim_id', $claimId)->where('type', 'earn')->count());
     }

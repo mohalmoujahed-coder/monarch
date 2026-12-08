@@ -8,17 +8,26 @@ use RuntimeException;
 
 final class BillingService
 {
-    public static function issue(int $merchantId, ?int $subscriptionId, int $total, string $kind, ?int $from, ?int $to, array $snap = []): int
+    public static function issue(int $merchantId, ?int $subscriptionId, int $total, string $kind, ?int $from, ?int $to, array $snap = [], ?string $cycleKey = null): int
     {
+        if ($cycleKey) {
+            $ex = DB::table('subscription_invoices')->where('cycle_key', $cycleKey)->value('id');
+            if ($ex) return (int) $ex;
+        }
         $now = Monarch::now();
         $n = 'MON-INV-' . gmdate('Y') . '-' . str_pad((string) (DB::table('subscription_invoices')->count() + 1), 6, '0', STR_PAD_LEFT);
-        return DB::table('subscription_invoices')->insertGetId([
-            'merchant_id' => $merchantId, 'subscription_id' => $subscriptionId, 'invoice_number' => $n, 'kind' => $kind,
-            'subtotal' => $total, 'discount' => 0, 'tax' => 0, 'total' => $total, 'currency' => 'SYP',
-            'period_starts_at' => $from, 'period_ends_at' => $to, 'status' => 'issued',
-            'snapshot_json' => json_encode($snap, JSON_UNESCAPED_UNICODE),
-            'issued_at' => $now, 'due_at' => $now + 7 * 86400000, 'created_at' => $now,
-        ]);
+        try {
+            return DB::table('subscription_invoices')->insertGetId([
+                'merchant_id' => $merchantId, 'subscription_id' => $subscriptionId, 'invoice_number' => $n, 'kind' => $kind,
+                'cycle_key' => $cycleKey, 'subtotal' => $total, 'discount' => 0, 'tax' => 0, 'total' => $total, 'currency' => 'SYP',
+                'period_starts_at' => $from, 'period_ends_at' => $to, 'status' => 'issued',
+                'snapshot_json' => json_encode($snap, JSON_UNESCAPED_UNICODE),
+                'issued_at' => $now, 'due_at' => $now + 7 * 86400000, 'created_at' => $now,
+            ]);
+        } catch (\Throwable $e) {
+            if ($cycleKey && ($ex = DB::table('subscription_invoices')->where('cycle_key', $cycleKey)->value('id'))) return (int) $ex;
+            throw $e;
+        }
     }
 
     public static function prorateUpgrade(object $sub, object $newPlan): int
@@ -95,6 +104,16 @@ final class BillingService
         if (!$inv->subscription_id) return;
         $s = DB::selectOne('SELECT * FROM merchant_subscriptions WHERE id=?', [$inv->subscription_id]);
         if (!$s) return;
+        if (in_array($inv->kind, ['renewal', 'trial_conversion'], true)) {
+            SubscriptionService::applyPaidPeriod((object) array_merge((array) $inv, ['status' => 'paid']), $actorId);
+            return;
+        }
+        if ($inv->kind === 'subscription' && in_array($s->status, ['pending', 'trial', 'grace', 'past_due', 'expired'], true)) {
+            $start = max((int) ($inv->period_starts_at ?: $now), $now);
+            SubscriptionService::activate((int) $s->id, $actorId, $start);
+            DB::table('subscription_invoices')->where('id', $inv->id)->update(['applied_at' => $now, 'updated_at' => $now]);
+            return;
+        }
         if (in_array($s->status, ['pending', 'trial', 'grace', 'past_due', 'expired'], true)) {
             if ($inv->kind === 'upgrade' && $s->pending_plan_id) {
                 DB::table('merchant_subscriptions')->where('id', $s->id)->update([
@@ -118,7 +137,13 @@ final class BillingService
     {
         $p = DB::selectOne('SELECT * FROM subscription_payments WHERE id=?', [$paymentId]);
         if (!$p || $p->status !== 'submitted') throw new RuntimeException('invalid_status');
-        DB::table('subscription_payments')->where('id', $p->id)->update(['status' => 'rejected', 'notes' => $reason, 'confirmed_by' => $actorId, 'confirmed_at' => Monarch::now()]);
-        Monetization::audit($actorId, 'payment', $p->id, 'reject', ['status' => 'submitted'], ['reason' => $reason]);
+        $now = Monarch::now();
+        $inv = DB::selectOne('SELECT * FROM subscription_invoices WHERE id=?', [$p->invoice_id]);
+        DB::table('subscription_payments')->where('id', $p->id)->update(['status' => 'rejected', 'notes' => $reason, 'confirmed_by' => $actorId, 'confirmed_at' => $now]);
+        $back = ($inv && (int) $inv->due_at > 0 && (int) $inv->due_at < $now) ? 'overdue' : 'issued';
+        if ($inv && $inv->status === 'pending_payment') {
+            DB::table('subscription_invoices')->where('id', $inv->id)->update(['status' => $back, 'updated_at' => $now]);
+        }
+        Monetization::audit($actorId, 'payment', $p->id, 'reject', ['status' => 'submitted'], ['reason' => $reason, 'invoice' => $back]);
     }
 }

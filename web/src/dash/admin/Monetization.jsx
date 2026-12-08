@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useT, useDash, useApi, useAction, api, Card, Table, Tabs, Modal, Field, Badge, StatusBadge, Loading, DIcon, money, fmtDate, Kpi, Donut, BarList, nf } from '../kit'
+import { useT, useDash, useApi, useAction, api, Card, Table, Tabs, Modal, Field, Badge, StatusBadge, Loading, DIcon, money, fmtDate, Kpi, Donut, BarList, nf, toInputDate, fromInputDate } from '../kit'
 
 const can = (me, p) => !!me && (me.role === 'super_admin' || (me.permissions || []).includes(p))
 
@@ -12,6 +12,7 @@ export function Monetization({ me }) {
   const items = [
     can(me, 'subscriptions.view') && ['plans', T('الخطط', 'Plans')],
     can(me, 'subscriptions.view') && ['subs', T('الاشتراكات', 'Subscriptions')],
+    can(me, 'subscriptions.manage') && ['roll', T('انتقال', 'Rollout')],
     can(me, 'subscriptions.view') && ['stats', T('الإحصائيات', 'Statistics')],
     can(me, 'subscriptions.payments.review') && ['pay', T('المدفوعات', 'Payments')],
     can(me, 'commissions.view') && ['com', T('العمولات', 'Commissions')],
@@ -26,6 +27,7 @@ export function Monetization({ me }) {
       <Tabs value={tab} onChange={setTab} items={items} />
       {tab === 'plans' && <Plans me={me} />}
       {tab === 'subs' && <Subs me={me} />}
+      {tab === 'roll' && <Rollout me={me} />}
       {tab === 'stats' && <Stats />}
       {tab === 'pay' && <Pays me={me} />}
       {tab === 'com' && <Coms me={me} />}
@@ -108,10 +110,15 @@ function Subs({ me }) {
   const merchants = useApi('/admin/merchants').data
   const plans = useApi('/admin/subscription-plans').data
   const [assign, setAssign] = useState(false)
-  const [f, setF] = useState({ merchant_id: '', plan_id: '', enforce: true })
+  const [f, setF] = useState({ merchant_id: '', plan_id: '', enforce: false })
   const [detail, setDetail] = useState(null)
   const [invAmt, setInvAmt] = useState('')
-  const openDetail = id => api('/admin/subscriptions/' + id).then(d => { setDetail(d); setInvAmt(d.plan?.price || '') })
+  const [reason, setReason] = useState('')
+  const [days, setDays] = useState('30')
+  const openDetail = id => api('/admin/subscriptions/' + id).then(d => { setDetail(d); setInvAmt(d.plan?.price || ''); setReason('') })
+  const life = async (path, extra, msg) => {
+    if (await act(() => api('/admin/subscriptions/' + detail.subscription.id + '/' + path, { method: 'POST', body: { reason, ...extra } }), msg)) { openDetail(detail.subscription.id); reload() }
+  }
   if (!data) return <Loading />
   return (
     <>
@@ -120,20 +127,30 @@ function Subs({ me }) {
         { key: 'name_ar', label: T('التاجر', 'Merchant'), render: r => <div className="cell-main"><div><b>{lang === 'ar' ? r.name_ar : r.name_en}</b><small>{r.slug}</small></div></div> },
         { key: 'plan_ar', label: T('الخطة', 'Plan') },
         { key: 'billing_model', label: T('النموذج', 'Model'), render: r => BILLING(T)[r.billing_model] || r.billing_model },
-        { key: 'status', label: T('الحالة', 'Status'), render: r => <StatusBadge s={r.status} /> },
+        { key: 'status', label: T('الحالة', 'Status'), render: r => <StatusBadge s={r.status} kind="subscription" /> },
         { key: 'starts_at', label: T('وقت الاشتراك', 'Started'), render: r => fmtDate(r.starts_at, lang) },
         { key: 'period_days', label: T('المدة', 'Duration'), render: r => r.period_days == null ? '—' : T(`${r.period_days} يوماً · بقي ${r.days_left}`, `${r.period_days} days · ${r.days_left} left`) },
         { key: 'current_period_ends_at', label: T('نهاية الدورة', 'Period end'), render: r => fmtDate(r.current_period_ends_at, lang) },
         { key: 'paid_label', label: T('الدفع', 'Paid'), render: r => <StatusBadge s={r.paid_label} /> },
-        { key: 'a', label: '', sort: false, render: r => can(me, 'subscriptions.manage') ? <button className="b ghost sm" onClick={e => { e.stopPropagation(); act(() => api('/admin/subscriptions/enforce', { method: 'POST', body: { merchant_id: r.merchant_id, on: true } }), T('تم تفعيل الفرض', 'Enforcement on')).then(reload) }}>{T('فرض الحدود', 'Enforce')}</button> : null },
+        { key: 'a', label: '', sort: false, render: () => <span className="muted">{T('الفرض من تبويب الانتقال', 'Enforce from Rollout')}</span> },
       ]} /></div></Card>
       <Modal open={assign} onClose={() => setAssign(false)} title={T('تعيين اشتراك', 'Assign subscription')} width={520}>
         <Field label={T('التاجر', 'Merchant')}><select className="in" value={f.merchant_id} onChange={e => setF({ ...f, merchant_id: e.target.value })}><option value="">—</option>{(Array.isArray(merchants) ? merchants : merchants?.rows || []).map(m => <option key={m.id} value={m.id}>{m.name_ar}</option>)}</select></Field>
         <Field label={T('الخطة', 'Plan')}><select className="in" value={f.plan_id} onChange={e => setF({ ...f, plan_id: e.target.value })}><option value="">—</option>{(plans || []).map(p => <option key={p.id} value={p.id}>{p.name_ar}</option>)}</select></Field>
-        <label className="perm"><input type="checkbox" checked={f.enforce} onChange={e => setF({ ...f, enforce: e.target.checked })} />{T('تفعيل فرض الحدود فوراً', 'Enforce limits immediately')}</label>
-        <div className="modal-actions"><button className="b primary" disabled={!f.merchant_id || !f.plan_id} onClick={async () => { if (await act(() => api('/admin/subscriptions', { method: 'POST', body: { ...f, merchant_id: Number(f.merchant_id), plan_id: Number(f.plan_id) } }), T('تم التعيين', 'Assigned'))) { setAssign(false); reload() } }}>{T('حفظ', 'Save')}</button></div>
+        <p className="muted">{T('التعيين لا يفرض الحدود. استخدم تبويب الانتقال بعد التحقق من الخطة.', 'Assign does not enforce limits. Use the Rollout tab after the plan fits.')}</p>
+        <div className="modal-actions"><button className="b primary" disabled={!f.merchant_id || !f.plan_id} onClick={async () => { if (await act(() => api('/admin/subscriptions', { method: 'POST', body: { merchant_id: Number(f.merchant_id), plan_id: Number(f.plan_id) } }), T('تم التعيين', 'Assigned'))) { setAssign(false); reload() } }}>{T('حفظ', 'Save')}</button></div>
       </Modal>
       {detail && <Modal open onClose={() => setDetail(null)} title={T('فواتير الاشتراك', 'Subscription invoices') + (detail.subscription ? ' · ' + (detail.subscription.name_ar || '') : '')} width={720}>
+        {detail.subscription && <p className="muted" style={{ marginBottom: 10 }}><StatusBadge s={detail.subscription.status} kind="subscription" />{detail.subscription.pending_plan_id ? ' · ' + T('خطة مجدولة', 'Scheduled plan') + ' #' + detail.subscription.pending_plan_id : ''}{detail.subscription.grace_period_ends_at ? ' · ' + T('نهاية السماح', 'Grace ends') + ' ' + fmtDate(detail.subscription.grace_period_ends_at, lang) : ''}</p>}
+        {can(me, 'subscriptions.manage') && <div className="row gap6" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+          <Field label={T('السبب', 'Reason')}><input className="in" value={reason} onChange={e => setReason(e.target.value)} /></Field>
+          {can(me, 'subscriptions.extend') && <Field label={T('أيام التمديد', 'Extend days')}><input className="in num" type="number" value={days} onChange={e => setDays(e.target.value)} /></Field>}
+          <button className="b ghost sm" style={{ alignSelf: 'end' }} disabled={!reason} onClick={() => life('activate', {}, T('تم التفعيل', 'Activated'))}>{T('تفعيل', 'Activate')}</button>
+          <button className="b ghost sm" style={{ alignSelf: 'end' }} disabled={!reason} onClick={() => life('suspend', {}, T('عُلّق', 'Suspended'))}>{T('تعليق', 'Suspend')}</button>
+          <button className="b ghost sm" style={{ alignSelf: 'end' }} onClick={() => life('restore', {}, T('أُعيد', 'Restored'))}>{T('استعادة', 'Restore')}</button>
+          <button className="b ghost sm" style={{ alignSelf: 'end' }} disabled={!reason} onClick={() => life('cancel', {}, T('أُلغي', 'Cancelled'))}>{T('إلغاء فوري', 'Cancel now')}</button>
+          {can(me, 'subscriptions.extend') && <button className="b gold sm" style={{ alignSelf: 'end' }} disabled={!reason} onClick={() => life('extend', { days: Number(days) || 30 }, T('مُدِّد', 'Extended'))}>{T('تمديد', 'Extend')}</button>}
+        </div>}
         {can(me, 'subscriptions.manage') && <div className="row gap6" style={{ marginBottom: 12 }}>
           <Field label={T('مبلغ الفاتورة ل.س', 'Invoice amount SYP')}><input className="in num" type="number" value={invAmt} onChange={e => setInvAmt(e.target.value)} /></Field>
           <button className="b primary" style={{ alignSelf: 'end' }} disabled={!invAmt || Number(invAmt) <= 0} onClick={async () => { if (await act(() => api('/admin/subscriptions/' + detail.subscription.id + '/invoices', { method: 'POST', body: { amount: Number(invAmt) } }), T('تم إصدار الفاتورة', 'Invoice issued'))) { openDetail(detail.subscription.id); reload() } }}><DIcon n="plus" size={14} />{T('إصدار فاتورة', 'Issue invoice')}</button>
@@ -297,6 +314,65 @@ function Use() {
         { key: 'limit', label: T('السقف', 'Cap'), render: r => r.limit == null ? T('غير محدود', 'Unlimited') : r.limit },
         { key: 'remaining', label: T('المتبقي', 'Left'), render: r => r.remaining == null ? '—' : r.remaining },
       ]} /></div></Card>}
+    </>
+  )
+}
+
+function Rollout({ me }) {
+  const T = useT(); const { lang } = useDash(); const act = useAction()
+  const { data, reload } = useApi('/admin/subscriptions/rollout')
+  const watch = useApi('/admin/subscriptions/rollout/watch')
+  const plans = useApi('/admin/subscription-plans').data
+  const [detail, setDetail] = useState(null)
+  const [sched, setSched] = useState(null)
+  const [reason, setReason] = useState('تفعيل تدريجي')
+  const [at, setAt] = useState('')
+  const [planId, setPlanId] = useState('')
+  const open = id => api('/admin/subscriptions/rollout/' + id).then(setDetail)
+  const FIT = { 'offers.active.limit': T('عروض', 'Offers'), 'store.branches.limit': T('فروع', 'Branches'), 'staff.accounts.limit': T('موظفون', 'Staff'), 'loyalty.rewards.limit': T('مكافآت', 'Rewards') }
+  if (!data) return <Loading />
+  return (
+    <>
+      <div className="alert info" style={{ marginBottom: 14 }}><DIcon n="shield" size={16} />{T('لا فرض جماعي. عيّن خطة، تحقق من الحصص، حدّد تاريخاً، ثم فعّل تاجراً واحداً بعد الجاهزية.', 'No bulk enforce. Assign a plan, check quotas, set a date, then enable one ready merchant at a time.')}</div>
+      <Card pad={false} title={T('تجار التوافق', 'Compatibility merchants')}><div style={{ padding: 16 }}><Table rows={data} empty={T('لا تجار في وضع التوافق', 'No compatibility merchants')} onRow={r => open(r.merchant_id)} columns={[
+        { key: 'name_ar', label: T('التاجر', 'Merchant'), render: r => <div className="cell-main"><div><b>{lang === 'ar' ? r.name_ar : r.name_en}</b><small>{r.slug}{r.pilot ? ' · ' + T('تجريبي', 'Pilot') : ''}</small></div></div> },
+        { key: 'usage', label: T('الاستخدام', 'Usage'), render: r => (r.usage?.['offers.active.limit'] ?? 0) + ' / ' + (r.usage?.['store.branches.limit'] ?? 0) + ' / ' + (r.usage?.['staff.accounts.limit'] ?? 0) },
+        { key: 'recommended', label: T('موصى', 'Recommended'), render: r => r.recommended ? r.recommended.name_ar : (r.needs_override ? T('يحتاج منحة', 'Needs override') : '—') },
+        { key: 'plan', label: T('الخطة', 'Plan'), render: r => r.plan ? r.plan.name_ar : '—' },
+        { key: 'rollout', label: T('التاريخ', 'Date'), render: r => r.rollout?.scheduled_at ? fmtDate(r.rollout.scheduled_at, lang) : '—' },
+        { key: 'ready', label: T('الجاهزية', 'Ready'), render: r => <Badge tone={r.ready ? 'green' : 'amber'}>{r.ready ? T('جاهز', 'Ready') : (r.blockers?.[0] || T('محظور', 'Blocked'))}</Badge> },
+        { key: 'a', label: '', sort: false, render: r => can(me, 'subscriptions.manage') ? <div className="row gap6" onClick={e => e.stopPropagation()}>
+          <button className="b ghost sm" onClick={() => act(() => api('/admin/subscriptions/rollout/pilot', { method: 'POST', body: { merchant_id: r.merchant_id, on: !r.pilot } }), r.pilot ? T('أُلغي التجريب', 'Pilot off') : T('عُلّم تجريبياً', 'Marked pilot')).then(reload)}>{r.pilot ? T('إلغاء تجريبي', 'Unmark pilot') : T('تجريبي', 'Pilot')}</button>
+          <button className="b ghost sm" onClick={() => { setSched(r); setPlanId(r.plan?.id || r.recommended?.plan_id || ''); setAt(toInputDate(Date.now() + 86400000)) }}>{T('جدولة', 'Schedule')}</button>
+          <button className="b gold sm" disabled={!r.ready} onClick={() => act(() => api('/admin/subscriptions/enforce', { method: 'POST', body: { merchant_id: r.merchant_id, on: true, reason } }), T('فُرض', 'Enforced')).then(() => { reload(); watch.reload?.() })}>{T('فرض الآن', 'Enforce now')}</button>
+        </div> : null },
+      ]} /></div></Card>
+      {can(me, 'subscriptions.manage') && <Field label={T('سبب الفرض الفوري', 'Immediate enforce reason')}><input className="in" value={reason} onChange={e => setReason(e.target.value)} /></Field>}
+      <div style={{ marginTop: 16 }}><Card pad={false} title={T('مراقبة 7 أيام', '7-day watch')}><div style={{ padding: 16 }}><Table rows={watch.data || []} empty={T('لا تفعيل حديث', 'No recent enforcements')} columns={[
+        { key: 'name_ar', label: T('التاجر', 'Merchant'), render: r => <b>{lang === 'ar' ? r.name_ar : r.name_en}</b> },
+        { key: 'badge', label: T('الحالة', 'Status'), render: r => <Badge tone={r.badge === 'visible' ? 'green' : r.badge === 'hidden' ? 'red' : 'amber'}>{r.badge === 'visible' ? T('ظاهر', 'Visible') : r.badge === 'hidden' ? T('مخفي', 'Hidden') : r.badge === 'overflow' ? T('فيض', 'Overflow') : T('فاتورة معلّقة', 'Open invoice')}</Badge> },
+        { key: 'invoices_open', label: T('فواتير مفتوحة', 'Open invoices') },
+        { key: 'invoices_paid', label: T('مدفوعة', 'Paid') },
+        { key: 'outbox_stuck', label: T('ولاء معلّق', 'Stuck loyalty') },
+        { key: 'enforced_at', label: T('فُرض', 'Enforced'), render: r => fmtDate(r.enforced_at, lang) },
+        { key: 'x', label: '', sort: false, render: r => <button className="b ghost sm" onClick={() => act(() => api('/admin/subscriptions/enforce', { method: 'POST', body: { merchant_id: r.merchant_id, on: false, reason: 'rollback' } }), T('أُعيد للتوافق', 'Rolled back')).then(() => { reload(); watch.reload?.() })}>{T('تراجع', 'Rollback')}</button> },
+      ]} /></div></Card></div>
+      {detail && <Modal open onClose={() => setDetail(null)} title={T('مطابقة الخطة', 'Plan fit') + ' · ' + detail.name_ar} width={640}>
+        <p className="muted" style={{ marginBottom: 10 }}>{detail.subscription ? T('اشتراك', 'Subscription') + ' ' + detail.subscription.status : T('بلا اشتراك', 'No subscription')}{detail.recommended ? ' · ' + T('موصى:', 'Recommended:') + ' ' + detail.recommended.name_ar : ''}{detail.needs_override ? ' · ' + T('لا خطة تغطي الاستخدام — أضف منحة وحدات.', 'No plan covers usage — add extra units.') : ''}</p>
+        <Table dense rows={Object.entries(FIT).map(([k, l]) => ({ k, l, ...(detail.fit?.[k] || {}) }))} columns={[
+          { key: 'l', label: T('الحصة', 'Quota') },
+          { key: 'used', label: T('المستخدم', 'Used') },
+          { key: 'limit', label: T('سقف الخطة', 'Plan cap'), render: r => r.mode === 'unlimited' ? T('غير محدود', 'Unlimited') : (r.limit ?? '—') },
+          { key: 'ok', label: '', render: r => <Badge tone={r.ok ? 'green' : 'red'}>{r.ok ? T('يغطي', 'Fits') : T('فيض', 'Over')}</Badge> },
+        ]} />
+      </Modal>}
+      {sched && <Modal open onClose={() => setSched(null)} title={T('جدولة التفعيل', 'Schedule enforcement')} width={480}>
+        <Field label={T('الخطة', 'Plan')}><select className="in" value={planId} onChange={e => setPlanId(e.target.value)}><option value="">—</option>{(plans || []).map(p => <option key={p.id} value={p.id}>{p.name_ar}</option>)}</select></Field>
+        <Field label={T('تاريخ التفعيل', 'Enforce at')}><input className="in" type="datetime-local" value={at} onChange={e => setAt(e.target.value)} /></Field>
+        <div className="modal-actions"><button className="b primary" disabled={!at} onClick={async () => {
+          if (await act(() => api('/admin/subscriptions/rollout/schedule', { method: 'POST', body: { merchant_id: sched.merchant_id, plan_id: planId ? Number(planId) : undefined, scheduled_at: fromInputDate(at) } }), T('جُدوِل', 'Scheduled'))) { setSched(null); reload() }
+        }}>{T('حفظ', 'Save')}</button></div>
+      </Modal>}
     </>
   )
 }

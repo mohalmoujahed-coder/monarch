@@ -15,13 +15,14 @@ final class Access
         'dashboard.view', 'users.view', 'users.manage', 'merchants.view', 'merchants.manage', 'offers.view', 'offers.manage', 'offers.approve',
         'categories.manage', 'geo.manage', 'ads.manage', 'finance.view', 'finance.manage', 'notifications.send', 'support.manage',
         'staff.manage', 'audit.view', 'settings.manage', 'backup.manage',
-        'subscriptions.view', 'subscriptions.manage', 'subscriptions.plans.manage', 'subscriptions.payments.review', 'subscriptions.overrides.manage',
+        'subscriptions.view', 'subscriptions.manage', 'subscriptions.plans.manage', 'subscriptions.payments.review', 'subscriptions.overrides.manage', 'subscriptions.extend',
+        'offers.override_quota',
         'commissions.view', 'commissions.manage', 'loyalty.view', 'loyalty.manage', 'loyalty.adjust_points', 'usage.view',
         'monetization.audit.view', 'invoice_reports.view',
     ];
     /** Ready-made admin role presets (owner spec): applied by the staff screen, stored as explicit permissions. */
     public const ROLE_PRESETS = [
-        'general_manager' => ['dashboard.view', 'users.view', 'users.manage', 'merchants.view', 'merchants.manage', 'offers.view', 'offers.manage', 'offers.approve', 'categories.manage', 'geo.manage', 'ads.manage', 'finance.view', 'notifications.send', 'support.manage', 'audit.view', 'subscriptions.view', 'subscriptions.manage', 'subscriptions.plans.manage', 'commissions.view', 'loyalty.view', 'usage.view'],
+        'general_manager' => ['dashboard.view', 'users.view', 'users.manage', 'merchants.view', 'merchants.manage', 'offers.view', 'offers.manage', 'offers.approve', 'offers.override_quota', 'categories.manage', 'geo.manage', 'ads.manage', 'finance.view', 'notifications.send', 'support.manage', 'audit.view', 'subscriptions.view', 'subscriptions.manage', 'subscriptions.plans.manage', 'subscriptions.overrides.manage', 'subscriptions.extend', 'commissions.view', 'loyalty.view', 'usage.view'],
         'finance' => ['dashboard.view', 'merchants.view', 'finance.view', 'finance.manage', 'subscriptions.view', 'subscriptions.payments.review', 'commissions.view', 'commissions.manage', 'invoice_reports.view'],
         'support' => ['dashboard.view', 'users.view', 'merchants.view', 'offers.view', 'support.manage'],
         'merchants' => ['dashboard.view', 'merchants.view', 'merchants.manage', 'offers.view', 'offers.manage', 'offers.approve'],

@@ -2,6 +2,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Monetization\CommissionService;
+use App\Services\Monetization\EntitlementService;
 use App\Services\Monetization\LoyaltyService;
 use App\Services\Monetization\OutboxService;
 use App\Services\Monetization\UsageService;
@@ -172,19 +173,21 @@ class MerchantController extends Controller
         if ($g = $this->gate($r, 'offers.manage')) return $g;
         $c = $this->ctx($r); $mid = $c['mid']; $perms = $c['perms'];
         if (($perms['create_offers'] ?? true) === false) return $this->bad('no_permission', 403);
+        $b = $r->all();
+        $draft = !empty($b['draft']);
         $activeN = Monarch::c("SELECT COUNT(*) FROM offers WHERE merchant_id=? AND status IN ('active','pending','paused') AND ends_at>?", [$mid, Monarch::now()]);
         if (Monetization::isEnforced($mid)) {
             try {
-                UsageService::assertActive($mid, 'offers.active.limit', $activeN + 1);
+                UsageService::assertMonthlyCreationQuota($mid);
+                if (!$draft) UsageService::assertActiveOfferSlot($mid);
             } catch (\RuntimeException $e) {
-                $u = UsageService::snapshot($mid)['offers.active.limit'] ?? [];
-                return response()->json(['error' => 'subscription_limit_exceeded', 'feature' => 'offers.active.limit', 'used' => $u['used'] ?? $activeN, 'limit' => $u['limit'] ?? 0, 'remaining' => $u['remaining'] ?? 0], 409);
+                $feat = $draft ? 'offers.monthly.created.limit' : 'offers.active.limit';
+                return response()->json(UsageService::limitPayload($mid, $feat), 409);
             }
-        } else {
+        } elseif (!$draft) {
             $max = (int) ($perms['max_offers'] ?? 50) ?: 50;
             if ($activeN >= $max) return response()->json(['error' => 'offer_limit', 'max' => $max], 409);
         }
-        $b = $r->all();
         if ($e = AdminController::validateOffer($b)) return $this->bad($e);
         if (!empty($b['branch_id']) && !$this->own('branches', $b['branch_id'], $mid)) return $this->bad('branch_invalid');
         // legacy single-branch clients send branch_id only → treat it as a one-branch restriction
@@ -233,6 +236,24 @@ class MerchantController extends Controller
         elseif ($act === 'submit' && in_array($o->status, ['draft', 'rejected'], true)) $status = $auto ? 'active' : 'pending';
         // material edits to a live offer go back to review (unless the store is trusted with auto-publish)
         if ($content && in_array($o->status, ['active', 'paused', 'rejected'], true) && !$auto) $status = 'pending';
+        $activates = in_array($status, ['active', 'pending', 'paused'], true) && !in_array($o->status, ['active', 'pending', 'paused'], true);
+        $resumes = $act === 'resume' && $status === 'active';
+        try {
+            if ($act === 'pause') EntitlementService::assertCan($mid, 'offers.pause');
+            elseif ($act === 'resume') EntitlementService::assertCan($mid, 'offers.resume');
+            elseif ($act === 'submit') EntitlementService::assertCan($mid, 'offers.submit');
+            elseif ($content) EntitlementService::assertCan($mid, 'offers.edit_existing');
+            if ($activates || $resumes) {
+                if (Monetization::isEnforced($mid)) UsageService::assertActiveOfferSlot($mid, $resumes);
+                else UsageService::assertLegacyOfferSlot($mid, $resumes);
+            }
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'offer_limit') {
+                $max = (int) ($c['perms']['max_offers'] ?? 50) ?: 50;
+                return response()->json(['error' => 'offer_limit', 'max' => $max], 409);
+            }
+            return response()->json(UsageService::limitPayload($mid, 'offers.active.limit'), 409);
+        }
         $set['status'] = $status; $set['updated_at'] = Monarch::now();
         DB::transaction(function () use ($o, $set, $bids) {
             DB::table('offers')->where('id', $o->id)->update($set);
@@ -266,7 +287,16 @@ class MerchantController extends Controller
         $ctx = $this->ctx($r); $mid = $ctx['mid']; $me = $r->attributes->get('user');
         $code = strtoupper(trim((string) $r->input('code', '')));
         $empBranch = $ctx['employee']['branch_id'] ?? null;
-        $reqBranch = $empBranch ?: ($r->input('branch_id') && $this->own('branches', $r->input('branch_id'), $mid) ? (int) $r->input('branch_id') : null);
+        $sentBranch = $r->input('branch_id');
+        if ($empBranch) {
+            if ($sentBranch !== null && $sentBranch !== '' && (int) $sentBranch !== (int) $empBranch) {
+                return response()->json(['error' => 'wrong_branch'], 409);
+            }
+            $reqBranch = (int) $empBranch;
+        } else {
+            if ($sentBranch === null || $sentBranch === '') return response()->json(['error' => 'branch_required'], 400);
+            $reqBranch = (int) $sentBranch;
+        }
         $rate = (float) $ctx['store']->commission_rate;
         // B9: row lock + status re-check inside one transaction → a coupon can be redeemed exactly once, even under concurrent scans
         $res = DB::transaction(function () use ($code, $mid, $me, $reqBranch, $rate) {
@@ -276,9 +306,11 @@ class MerchantController extends Controller
             if ($c->status !== 'claimed') return [409, ['error' => 'invalid_status']];
             $o = DB::selectOne('SELECT * FROM offers WHERE id=?', [$c->offer_id]);
             if ($o->ends_at + 48 * 3600000 < Monarch::now()) return [409, ['error' => 'expired']];
+            $br = DB::selectOne('SELECT * FROM branches WHERE id=? FOR UPDATE', [$reqBranch]);
+            if (!$br || (int) $br->merchant_id !== $mid || !(int) $br->active) return [400, ['error' => 'branch_invalid']];
             $allowed = array_map(fn ($x) => (int) $x->branch_id, DB::select('SELECT branch_id FROM offer_branches WHERE offer_id=?', [$o->id]));
-            $branch = $reqBranch ?: $c->branch_id;
-            if ($allowed && $reqBranch && !in_array($reqBranch, $allowed, true)) return [409, ['error' => 'wrong_branch']];
+            $branch = $reqBranch;
+            if ($allowed && !in_array($reqBranch, $allowed, true)) return [409, ['error' => 'wrong_branch']];
             $t = Monarch::now();
             $q = CommissionService::quote($mid, (int) $o->price);
             $com = (int) $q['commission'];

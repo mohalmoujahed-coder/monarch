@@ -218,24 +218,42 @@ final class Monarch
     /** @param array<int,int> $soldBy */
     public static function composeCatalog(array $parts, array $soldBy): array
     {
+        $now = self::now();
         $offers = [];
-        foreach ($parts['offers'] as $o) {
-            $sold = $soldBy[$o['oid']] ?? 0;
+        foreach ($parts['offers'] ?? [] as $o) {
+            if (($o['endsAt'] ?? 0) <= $now) continue;
+            if (($o['startsAt'] ?? 0) > $now) continue;
+            $sold = $soldBy[$o['oid'] ?? 0] ?? 0;
             $o['sold'] = $sold;
             $o['left'] = $o['max'] ? max(0, $o['max'] - $sold) : null;
             if ($o['left'] === null || $o['left'] > 0) $offers[] = $o;
         }
         $withOffers = array_flip(array_column($offers, 'v'));
         $vendors = [];
-        foreach ($parts['vendors'] as $v) if (isset($withOffers[$v['id']])) $vendors[] = $v;
-        return array_merge($parts['meta'], ['vendors' => $vendors, 'offers' => $offers]);
+        foreach ($parts['vendors'] ?? [] as $v) if (isset($withOffers[$v['id']])) $vendors[] = $v;
+        $meta = $parts['meta'] ?? [];
+        if (!empty($meta['banners'])) {
+            $liveOffers = array_flip(array_column($offers, 'id'));
+            $liveVendors = array_flip(array_column($vendors, 'id'));
+            $meta['banners'] = array_values(array_filter($meta['banners'], function ($b) use ($liveOffers, $liveVendors) {
+                $type = is_array($b) ? ($b['link']['type'] ?? null) : null;
+                $val = is_array($b) ? ($b['link']['value'] ?? null) : null;
+                if ($type === 'offer' && $val && !isset($liveOffers[$val])) return false;
+                if ($type === 'vendor' && $val && !isset($liveVendors[$val])) return false;
+                return true;
+            }));
+        }
+        return array_merge($meta, ['vendors' => $vendors, 'offers' => $offers]);
     }
 
     /** @return array<int,int> */
     public static function claimCounts(): array
     {
         $soldBy = [];
-        foreach (DB::select('SELECT offer_id, COUNT(*) c FROM claims GROUP BY offer_id') as $r) $soldBy[(int) $r->offer_id] = (int) $r->c;
+        $now = self::now();
+        foreach (DB::select("SELECT c.offer_id, COUNT(*) c FROM claims c INNER JOIN offers o ON o.id=c.offer_id WHERE o.status='active' AND o.ends_at>? GROUP BY c.offer_id", [$now]) as $r) {
+            $soldBy[(int) $r->offer_id] = (int) $r->c;
+        }
         return $soldBy;
     }
 
@@ -257,7 +275,7 @@ final class Monarch
 
     public static function cachedCatalog(): array
     {
-        $parts = self::rememberLocked('monarch.catalog.structure', 300, fn () => self::catalogParts());
+        $parts = self::rememberLocked('monarch.catalog.structure', 30, fn () => self::catalogParts());
         $counts = self::rememberLocked('monarch.catalog.counts', 15, fn () => self::claimCounts());
         return self::composeCatalog($parts, $counts);
     }

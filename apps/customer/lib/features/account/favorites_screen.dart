@@ -11,7 +11,8 @@ class FavoritesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = StoreScope.of(context);
-    final list = store.catalog!.offers.where((o) => store.favs.contains(o.id)).toList();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final list = store.catalog!.offers.where((o) => store.favs.contains(o.id) && o.endsAt > now).toList();
     return MRefresh(
       onRefresh: () => monarchRefresh(context),
       child: CustomScrollView(slivers: [

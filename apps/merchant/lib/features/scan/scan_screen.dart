@@ -125,7 +125,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             _kv(context.t('ينتهي العرض', 'Offer ends'), Fmt.dateTime(c['ends_at'] as int?)),
             if (c['redeemed_at'] != null) _kv(context.t('استُخدم في', 'Used on'), Fmt.dateTime(c['redeemed_at'] as int?)),
             if (c['cancel_reason'] != null) _kv(context.t('سبب الإلغاء', 'Cancel reason'), '${c['cancel_reason']}'),
-            if (status == 'claimed' && _branches.length > 1) ...[
+            if (status == 'claimed' && _branches.isNotEmpty && context.session.employeeBranch == null) ...[
               const SizedBox(height: 10),
               DropdownButtonFormField<int>(
                 initialValue: _branch,
@@ -150,7 +150,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     );
     if (redeem != true || !mounted) return;
     try {
-      final r = await context.api.post('/merchant/redeem', {'code': c['code'], if (_branch != null) 'branch_id': _branch});
+      final emp = context.session.employeeBranch;
+      if (_branch == null && emp == null) {
+        if (mounted) await _result(false, context.t('اختر الفرع قبل الصرف', 'Choose a branch before redeeming'), code: '${c['code']}');
+        return;
+      }
+      final r = await context.api.post('/merchant/redeem', {'code': c['code'], 'branch_id': emp ?? _branch});
       if (!mounted) return;
       HapticFeedback.heavyImpact();
       await _result(true, context.t('تم تأكيد الاستخدام ✓', 'Redeemed ✓'), code: '${c['code']}', detail: r is Map ? r : null, claimId: (c['id'] as num?)?.toInt());

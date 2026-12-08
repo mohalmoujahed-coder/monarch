@@ -101,22 +101,27 @@ let code
   code = c.data.code
   ok(c.status === 200 && /^MON-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code || ''), 'customer claims a coupon (server-generated code)', JSON.stringify(c.data))
   const c2 = await call('/public/claims', { method: 'POST', token: custTok, body: { offer: yOffer.id } })
-  ok(c2.data.code === code, 'claiming again returns the same open coupon (no duplicates)')
+  ok(c2.status === 409 && c2.data.error === 'already_claimed', 'second claim for the same offer is rejected')
   const show = await call('/public/claims/' + code, { token: custTok })
   ok(show.status === 200 && show.data.status === 'claimed', 'customer sees live coupon status (claimed)')
   ok((await call('/public/claims/' + code, { token: await session() })).status === 404, "another customer cannot read someone else's coupon")
   const lu = await call('/merchant/claims/' + code, { token: yasmin })
   ok(lu.status === 200, 'merchant looks up the scanned code on the server')
   const other = await login('lumiere@merchant.monarch.app', 'Merchant@2026', 'merchant')
-  ok((await call('/merchant/redeem', { method: 'POST', token: other, body: { code } })).status === 404, "another merchant cannot redeem this merchant's coupon")
-  const r1 = await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code } })
+  const otherBr = (await call('/merchant/branches', { token: other })).data
+  const otherBid = (Array.isArray(otherBr) ? otherBr : [])[0]?.id
+  ok((await call('/merchant/redeem', { method: 'POST', token: other, body: { code, branch_id: otherBid } })).status === 404, "another merchant cannot redeem this merchant's coupon")
+  const br = (await call('/merchant/branches', { token: yasmin })).data
+  const branchId = (Array.isArray(br) ? br : br.rows || [])[0]?.id
+  ok(!!branchId, 'yasmin has a branch for redeem')
+  const r1 = await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code, branch_id: branchId } })
   ok(r1.status === 200 && r1.data.ok && typeof r1.data.commission === 'number', 'merchant redeems → transaction + commission', JSON.stringify(r1.data))
-  const r2 = await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code } })
+  const r2 = await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code, branch_id: branchId } })
   ok(r2.status === 409 && r2.data.error === 'already_redeemed', 'second redeem → 409 already_redeemed')
   ok((await call('/public/claims/' + code, { token: custTok })).data.status === 'redeemed', 'customer coupon now shows redeemed')
   const led = (await call('/merchant/ledger', { token: yasmin })).data
   ok((led.rows || []).some(x => x.kind === 'redemption'), 'redemption appears in the merchant ledger')
-  ok((await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code: 'MON-FAKE-0000' } })).status === 404, 'forged code → 404')
+  ok((await call('/merchant/redeem', { method: 'POST', token: yasmin, body: { code: 'MON-FAKE-0000', branch_id: branchId } })).status === 404, 'forged code → 404')
 }
 
 console.log('Admin coupon control')

@@ -3,6 +3,7 @@ namespace App\Services\Monetization;
 
 use App\Support\Monarch;
 use App\Support\Monetization;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -36,25 +37,41 @@ final class LoyaltyService
     public static function processEarn(array $snap): void
     {
         $points = (int) ($snap['points'] ?? 0);
-        $mid = (int) $snap['merchant_id'];
-        $uid = (int) $snap['user_id'];
-        $claimId = (int) $snap['claim_id'];
+        $mid = (int) ($snap['merchant_id'] ?? 0);
+        $uid = (int) ($snap['user_id'] ?? 0);
+        $claimId = (int) ($snap['claim_id'] ?? 0);
         $key = 'loyalty_earn:' . $claimId;
         if ($points <= 0) return;
+        if ($mid <= 0 || $uid <= 0 || $claimId <= 0) throw new RuntimeException('invalid_payload');
         DB::transaction(function () use ($snap, $points, $mid, $uid, $claimId, $key) {
             if (DB::table('loyalty_transactions')->where('idempotency_key', $key)->exists()) return;
             $now = Monarch::now();
             $expires = !empty($snap['points_expiry_days']) ? $now + ((int) $snap['points_expiry_days'] * 86400000) : null;
-            DB::table('loyalty_transactions')->insert([
-                'merchant_id' => $mid, 'user_id' => $uid, 'program_id' => $snap['program_id'] ?? null,
-                'claim_id' => $claimId, 'transaction_id' => $snap['transaction_id'] ?? null,
-                'type' => 'earn', 'points' => $points, 'idempotency_key' => $key,
-                'snapshot_json' => json_encode($snap, JSON_UNESCAPED_UNICODE),
-                'expires_at' => $expires, 'created_at' => $now,
-            ]);
+            try {
+                DB::table('loyalty_transactions')->insert([
+                    'merchant_id' => $mid, 'user_id' => $uid, 'program_id' => $snap['program_id'] ?? null,
+                    'claim_id' => $claimId, 'transaction_id' => $snap['transaction_id'] ?? null,
+                    'type' => 'earn', 'points' => $points, 'idempotency_key' => $key,
+                    'snapshot_json' => json_encode($snap, JSON_UNESCAPED_UNICODE),
+                    'expires_at' => $expires, 'created_at' => $now,
+                ]);
+            } catch (UniqueConstraintViolationException $e) {
+                return;
+            }
             $bal = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=? FOR UPDATE', [$mid, $uid]);
             if (!$bal) {
-                DB::table('loyalty_balances')->insert(['merchant_id' => $mid, 'user_id' => $uid, 'available_points' => $points, 'pending_points' => 0, 'reserved_points' => 0, 'updated_at' => $now]);
+                try {
+                    DB::table('loyalty_balances')->insert(['merchant_id' => $mid, 'user_id' => $uid, 'available_points' => $points, 'pending_points' => 0, 'reserved_points' => 0, 'updated_at' => $now]);
+                } catch (UniqueConstraintViolationException $e) {
+                    $bal = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=? FOR UPDATE', [$mid, $uid]);
+                    if ($bal) {
+                        DB::table('loyalty_balances')->where('id', $bal->id)->update([
+                            'available_points' => $bal->available_points + $points,
+                            'pending_points' => max(0, $bal->pending_points - $points),
+                            'updated_at' => $now,
+                        ]);
+                    }
+                }
             } else {
                 DB::table('loyalty_balances')->where('id', $bal->id)->update([
                     'available_points' => $bal->available_points + $points,
@@ -69,9 +86,19 @@ final class LoyaltyService
     {
         if ($points <= 0) return;
         $now = Monarch::now();
-        $bal = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=?', [$merchantId, $userId]);
-        if (!$bal) DB::table('loyalty_balances')->insert(['merchant_id' => $merchantId, 'user_id' => $userId, 'available_points' => 0, 'pending_points' => $points, 'reserved_points' => 0, 'updated_at' => $now]);
-        else DB::table('loyalty_balances')->where('id', $bal->id)->update(['pending_points' => $bal->pending_points + $points, 'updated_at' => $now]);
+        DB::transaction(function () use ($merchantId, $userId, $points, $now) {
+            $bal = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=? FOR UPDATE', [$merchantId, $userId]);
+            if ($bal) {
+                DB::table('loyalty_balances')->where('id', $bal->id)->update(['pending_points' => $bal->pending_points + $points, 'updated_at' => $now]);
+                return;
+            }
+            try {
+                DB::table('loyalty_balances')->insert(['merchant_id' => $merchantId, 'user_id' => $userId, 'available_points' => 0, 'pending_points' => $points, 'reserved_points' => 0, 'updated_at' => $now]);
+            } catch (UniqueConstraintViolationException $e) {
+                $bal = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=? FOR UPDATE', [$merchantId, $userId]);
+                if ($bal) DB::table('loyalty_balances')->where('id', $bal->id)->update(['pending_points' => $bal->pending_points + $points, 'updated_at' => $now]);
+            }
+        });
     }
 
     public static function redeemReward(int $merchantId, int $userId, int $rewardId, string $idempotency): array

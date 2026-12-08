@@ -58,14 +58,15 @@ class CouponFlowTest extends TestCase
         $owner = $this->tokenFor('yasmin@merchant.monarch.app');
         $this->withToken($owner)->getJson('/api/merchant/claims/' . $code)->assertOk()->assertJsonPath('status', 'claimed');
         $before = DB::table('transactions')->count();
+        $bid = DB::table('branches')->where('merchant_id', DB::table('merchants')->where('slug', 'yasmin')->value('id'))->value('id');
 
-        $r = $this->withToken($owner)->postJson('/api/merchant/redeem', ['code' => strtolower($code)])->assertOk();
+        $r = $this->withToken($owner)->postJson('/api/merchant/redeem', ['code' => strtolower($code), 'branch_id' => $bid])->assertOk();
         $this->assertTrue($r->json('ok'));
         $this->assertSame($offer['price'], $r->json('gross'));
         $this->assertGreaterThan(0, $r->json('commission'));
         $this->assertSame($before + 1, DB::table('transactions')->count(), 'exactly one ledger row');
 
-        $this->withToken($owner)->postJson('/api/merchant/redeem', ['code' => $code])->assertStatus(409)->assertJsonPath('error', 'already_redeemed');
+        $this->withToken($owner)->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $bid])->assertStatus(409)->assertJsonPath('error', 'already_redeemed');
         $this->assertSame($before + 1, DB::table('transactions')->count(), 'no second ledger row');
         $this->assertSame('redeemed', DB::table('claims')->where('code', $code)->value('status'));
     }
@@ -75,13 +76,16 @@ class CouponFlowTest extends TestCase
         $code = $this->withToken($this->customer())->postJson('/api/public/claims', ['offer' => $this->yasminOffer()['id']])->json('code');
         $other = $this->tokenFor('lumiere@merchant.monarch.app');
         $this->withToken($other)->getJson('/api/merchant/claims/' . $code)->assertNotFound();
-        $this->withToken($other)->postJson('/api/merchant/redeem', ['code' => $code])->assertStatus(404);
+        $this->withToken($other)->postJson('/api/merchant/redeem', ['code' => $code])->assertStatus(400)->assertJsonPath('error', 'branch_required');
+        $ob = DB::table('branches')->where('merchant_id', DB::table('merchants')->where('slug', 'lumiere')->value('id'))->value('id');
+        $this->withToken($other)->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $ob])->assertStatus(404);
         $this->assertSame('claimed', DB::table('claims')->where('code', $code)->value('status'));
     }
 
     public function test_forged_code_is_rejected(): void
     {
-        $this->withToken($this->tokenFor('yasmin@merchant.monarch.app'))->postJson('/api/merchant/redeem', ['code' => 'MON-ZZZZ-ZZZZ'])->assertNotFound();
+        $bid = DB::table('branches')->where('merchant_id', DB::table('merchants')->where('slug', 'yasmin')->value('id'))->value('id');
+        $this->withToken($this->tokenFor('yasmin@merchant.monarch.app'))->postJson('/api/merchant/redeem', ['code' => 'MON-ZZZZ-ZZZZ', 'branch_id' => $bid])->assertNotFound();
     }
 
     public function test_employee_permissions_are_enforced_server_side(): void
@@ -101,7 +105,8 @@ class CouponFlowTest extends TestCase
         $cust = $this->customer();
         $this->withToken($cust)->postJson('/api/public/reviews', ['vendor' => 'yasmin', 'rating' => 5, 'text' => 'great'])->assertForbidden()->assertJsonPath('error', 'not_eligible');
         $code = $this->withToken($cust)->postJson('/api/public/claims', ['offer' => $this->yasminOffer()['id']])->json('code');
-        $this->withToken($this->tokenFor('yasmin@merchant.monarch.app'))->postJson('/api/merchant/redeem', ['code' => $code])->assertOk();
+        $bid = DB::table('branches')->where('merchant_id', DB::table('merchants')->where('slug', 'yasmin')->value('id'))->value('id');
+        $this->withToken($this->tokenFor('yasmin@merchant.monarch.app'))->postJson('/api/merchant/redeem', ['code' => $code, 'branch_id' => $bid])->assertOk();
         $this->withToken($cust)->postJson('/api/public/reviews', ['vendor' => 'yasmin', 'rating' => 5, 'text' => 'great'])->assertSuccessful();
         $this->withToken($cust)->postJson('/api/public/reviews', ['vendor' => 'yasmin', 'rating' => 4, 'text' => 'again'])->assertStatus(429);
     }

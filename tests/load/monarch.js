@@ -35,7 +35,7 @@ export function redeem() {
   const code = fixtures[0].codes[Number(__ENV.OFFSET) + __VU - 1];
   const res = http.post(
     `${__ENV.BASE}/api/merchant/redeem`,
-    JSON.stringify({ code }),
+    JSON.stringify({ code, branch_id: fixtures[0].branch_id }),
     { headers: { ...jsonHeaders, Authorization: `Bearer ${fixtures[0].merchant}` }, timeout: '60s' },
   );
   check(res, { 'redeem 200': (r) => r.status === 200 });

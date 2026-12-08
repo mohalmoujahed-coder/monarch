@@ -45,6 +45,46 @@ final class UsageService
         if ($wouldBe > (int) $ent['value']) throw new RuntimeException('subscription_limit_exceeded');
     }
 
+    public static function assertMonthlyCreationQuota(int $merchantId): void
+    {
+        if (!Monetization::isEnforced($merchantId)) return;
+        EntitlementService::assertCan($merchantId, 'offers.create');
+        $ent = EntitlementService::get($merchantId, 'offers.monthly.created.limit');
+        if ($ent['mode'] === 'disabled') throw new RuntimeException('subscription_limit_exceeded');
+        if ($ent['mode'] === 'unlimited') return;
+        if (self::used($merchantId, 'offers.monthly.created.limit') + 1 > (int) ($ent['value'] ?? 0)) {
+            throw new RuntimeException('subscription_limit_exceeded');
+        }
+    }
+
+    public static function assertActiveOfferSlot(int $merchantId, bool $alreadyOccupies = false): void
+    {
+        if (!Monetization::isEnforced($merchantId)) return;
+        EntitlementService::assertCan($merchantId, 'offers.activate_slot');
+        $now = Monarch::now();
+        $n = (int) DB::table('offers')->where('merchant_id', $merchantId)->whereIn('status', ['active', 'pending', 'paused'])->where('ends_at', '>', $now)->count();
+        self::assertActive($merchantId, 'offers.active.limit', $alreadyOccupies ? $n : $n + 1);
+    }
+
+    /** Compatibility Mode: max_offers on submit/resume, without forcing a subscription. */
+    public static function assertLegacyOfferSlot(int $merchantId, bool $alreadyOccupies = false): void
+    {
+        if (Monetization::isEnforced($merchantId)) return;
+        $raw = DB::table('merchants')->where('id', $merchantId)->value('permissions');
+        $perms = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+        $max = (int) ($perms['max_offers'] ?? 50) ?: 50;
+        $now = Monarch::now();
+        $n = (int) DB::table('offers')->where('merchant_id', $merchantId)->whereIn('status', ['active', 'pending', 'paused'])->where('ends_at', '>', $now)->count();
+        $would = $alreadyOccupies ? $n : $n + 1;
+        if ($would > $max) throw new RuntimeException('offer_limit');
+    }
+
+    public static function limitPayload(int $merchantId, string $feature): array
+    {
+        $u = self::snapshot($merchantId)[$feature] ?? [];
+        return ['error' => 'subscription_limit_exceeded', 'feature' => $feature, 'used' => $u['used'] ?? 0, 'limit' => $u['limit'] ?? 0, 'remaining' => $u['remaining'] ?? 0];
+    }
+
     public static function snapshot(int $merchantId): array
     {
         $keys = ['offers.active.limit', 'offers.monthly.created.limit', 'store.branches.limit', 'staff.accounts.limit', 'loyalty.rewards.limit'];

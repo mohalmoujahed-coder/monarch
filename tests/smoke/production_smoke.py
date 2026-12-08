@@ -37,7 +37,7 @@ ok(call('/api/merchant/offers',tok=mt)[0]==403,'pending store is blocked from of
 ms=call('/api/admin/merchants?q=smoke',tok=owner)[1]; rows=ms.get('rows',ms) if isinstance(ms,dict) else ms
 mid=next(m['id'] for m in rows if m.get('email')=='smoke@zip.test' or 'Smoke' in str(m))
 s,d=call(f'/api/admin/merchants/{mid}','PATCH',{'status':'active'},tok=owner); ok(s==200,'admin approves the store', (s,d))
-s,d=call('/api/merchant/branches','POST',{'name_ar':'الفرع الرئيسي','locality_id':leaf['id'],'address_ar':'شارع التجربة'},tok=mt); ok(s in (200,201),'merchant adds a branch', (s,d))
+s,d=call('/api/merchant/branches','POST',{'name_ar':'الفرع الرئيسي','locality_id':leaf['id'],'address_ar':'شارع التجربة'},tok=mt); ok(s in (200,201),'merchant adds a branch', (s,d)); bid=d.get('id') if isinstance(d,dict) else None
 now=int(time.time()*1000)
 s,d=call('/api/merchant/offers','POST',{'title_ar':'خصم التجربة 30%','title_en':'Smoke 30% off','old_price':100000,'price':70000,'starts_at':now-60000,'ends_at':now+7*86400000,'max_claims':5,'terms_ar':['صالح مرة واحدة']},tok=mt)
 oid=(d.get('id') or d.get('offer',{}).get('id')) if isinstance(d,dict) else None; ok(s in (200,201) and oid,'merchant creates an offer (goes to pending review)', (s,d))
@@ -46,8 +46,8 @@ s,boot=call('/api/public/bootstrap'); live=[o for o in boot['offers'] if o.get('
 s,d=call('/api/public/session','POST',{'device':'smokedevice'+str(int(time.time()))}); ct=d['token']
 s,d=call('/api/public/claims','POST',{'offer':live[0]['id'] if live else oid},tok=ct); code=d.get('code'); ok(s==200 and code,'customer claims a coupon', (s,d))
 s,d=call(f'/api/merchant/claims/{code}',tok=mt); ok(s==200 and d.get('status')=='claimed','merchant scan → coupon found', (s,d))
-s,d=call('/api/merchant/redeem','POST',{'code':code},tok=mt); ok(s==200 and d.get('gross')==70000,'merchant redeems: gross 70,000', (s,d))
-s,d=call('/api/merchant/redeem','POST',{'code':code},tok=mt); ok(s==409 and d.get('error')=='already_redeemed','second scan refused (409 already_redeemed)', (s,d))
+s,d=call('/api/merchant/redeem','POST',{'code':code,'branch_id':bid},tok=mt); ok(s==200 and d.get('gross')==70000,'merchant redeems: gross 70,000', (s,d))
+s,d=call('/api/merchant/redeem','POST',{'code':code,'branch_id':bid},tok=mt); ok(s==409 and d.get('error')=='already_redeemed','second scan refused (409 already_redeemed)', (s,d))
 s,d=call(f'/api/public/claims/{code}',tok=ct); ok(d.get('status')=='redeemed','customer sees the coupon as used', d)
 s,d=call('/api/admin/claims?q='+str(code),tok=owner); txt=json.dumps(d); ok(code in txt and 'redeemed' in txt,'admin sees the redeemed coupon', txt[:200])
 s,d=call('/api/admin/backups','POST',{},tok=owner); ok(s in (200,201),'admin creates a backup', (s,d))

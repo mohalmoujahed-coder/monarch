@@ -100,6 +100,7 @@ class _OfferScreenState extends State<OfferScreen> {
   }
 
   Future<void> _claim(Offer o) async {
+    if (o.endsAt <= DateTime.now().millisecondsSinceEpoch) return;
     if (!await requireAccount(context) || !mounted) return;
     final store = StoreScope.read(context);
     setState(() => _busy = true);
@@ -292,9 +293,11 @@ class _OfferScreenState extends State<OfferScreen> {
                   alignment: AlignmentDirectional.centerEnd,
                   child: _PulseCta(
                     busy: _busy,
-                    enabled: o.left != 0,
-                    label: o.left == 0 ? context.t('نفدت الكمية', 'Sold out') : context.t('احصل على العرض', 'Get this offer'),
-                    onPressed: o.left == 0
+                    enabled: o.left != 0 && o.endsAt > DateTime.now().millisecondsSinceEpoch,
+                    label: o.endsAt <= DateTime.now().millisecondsSinceEpoch
+                        ? context.t('انتهى العرض', 'Offer ended')
+                        : o.left == 0 ? context.t('نفدت الكمية', 'Sold out') : context.t('احصل على العرض', 'Get this offer'),
+                    onPressed: o.left == 0 || o.endsAt <= DateTime.now().millisecondsSinceEpoch
                         ? null
                         : () async {
                             final current = context;

@@ -159,7 +159,11 @@ export function prepare() {
     }
   })
   START = Date.now()
-  for (let i = OFFERS.length - 1; i >= 0; i--) if (!vendorById[OFFERS[i].v]) OFFERS.splice(i, 1)
+  for (let i = OFFERS.length - 1; i >= 0; i--) {
+    const o = OFFERS[i]
+    if (!vendorById[o.v]) { OFFERS.splice(i, 1); continue }
+    if (o.endsAt && o.endsAt <= START) OFFERS.splice(i, 1)
+  }
   OFFERS.forEach(x => {
     offerById[x.id] = x
     const vd = vendorById[x.v]
@@ -167,7 +171,7 @@ export function prepare() {
     x.cat = vd.cat
     x.pct = Math.round((1 - x.price / x.old) * 100)
     x.expires = x.endsAt || START + x.endsIn * 3600e3 - 17 * 60e3
-    x.endsIn = Math.max(1, Math.round((x.expires - START) / 3600e3))
+    x.endsIn = Math.max(0, Math.round((x.expires - START) / 3600e3))
     x.gallery = x.gallery && x.gallery.length ? x.gallery : (vd.gallery.length ? [x.img, ...vd.gallery.filter(g => g !== x.img)] : [x.img])
   })
 }

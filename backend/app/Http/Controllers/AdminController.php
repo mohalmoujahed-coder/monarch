@@ -2,11 +2,15 @@
 namespace App\Http\Controllers;
 
 use App\Services\BackupService;
+use App\Services\Monetization\AdminQuotaGrant;
+use App\Services\Monetization\EntitlementService;
+use App\Services\Monetization\UsageService;
 use App\Services\OtpService;
 use App\Services\PushService;
 use App\Support\Access;
 use App\Support\Exporter;
 use App\Support\Monarch;
+use App\Support\Monetization;
 use App\Support\Passwords;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -254,16 +258,44 @@ class AdminController extends Controller
         if ($e = self::validateOffer($b)) return $this->bad($e);
         if (!DB::table('merchants')->where('id', $b['merchant_id'] ?? 0)->exists()) return $this->bad('merchant_required');
         if (!empty($b['branch_id']) && !DB::table('branches')->where('id', $b['branch_id'])->where('merchant_id', $b['merchant_id'])->exists()) return $this->bad('branch_invalid');
+        $mid = (int) $b['merchant_id'];
+        $draft = ($b['status'] ?? null) === 'draft';
+        $useGrant = trim((string) $r->input('override_reason', '')) !== '' || trim((string) $r->input('idempotency_key', '')) !== '';
+        if ($useGrant && !Access::can($this->me($r), 'offers.override_quota')) return response()->json(['error' => 'forbidden', 'need' => 'offers.override_quota'], 403);
         $t = Monarch::now();
-        $id = DB::table('offers')->insertGetId([
-            'slug' => 'tmp' . $t . random_int(100, 999), 'merchant_id' => $b['merchant_id'], 'branch_id' => $b['branch_id'] ?? null, 'title_ar' => $b['title_ar'], 'title_en' => $b['title_en'] ?? null, 'desc_ar' => $b['desc_ar'] ?? null, 'desc_en' => $b['desc_en'] ?? null,
-            'img' => $b['img'] ?? null, 'gallery' => json_encode($b['gallery'] ?? [], JSON_UNESCAPED_UNICODE), 'old_price' => $this->int($b['old_price']), 'price' => $this->int($b['price']),
-            'terms_ar' => json_encode($b['terms_ar'] ?? [], JSON_UNESCAPED_UNICODE), 'terms_en' => json_encode($b['terms_en'] ?? [], JSON_UNESCAPED_UNICODE),
-            'starts_at' => $this->int($b['starts_at'] ?? null) ?: $t, 'ends_at' => $this->int($b['ends_at'] ?? null) ?: $t + 14 * 86400000, 'max_claims' => $this->int($b['max_claims'] ?? null),
-            'featured' => empty($b['featured']) ? 0 : 1, 'exclusive' => empty($b['exclusive']) ? 0 : 1, 'popular' => empty($b['popular']) ? 0 : 1,
-            'status' => ($b['status'] ?? null) === 'draft' ? 'draft' : 'active', 'created_by' => $this->me($r)->id, 'created_at' => $t, 'updated_at' => $t,
-        ]);
-        DB::table('offers')->where('id', $id)->update(['slug' => 'm' . $id]);
+        try {
+            $id = DB::transaction(function () use ($b, $mid, $draft, $useGrant, $r, $t) {
+                if (!$useGrant) {
+                    UsageService::assertMonthlyCreationQuota($mid);
+                    if (!$draft) {
+                        if (Monetization::isEnforced($mid)) UsageService::assertActiveOfferSlot($mid);
+                        else UsageService::assertLegacyOfferSlot($mid);
+                    }
+                }
+                $id = DB::table('offers')->insertGetId([
+                    'slug' => 'tmp' . $t . random_int(100, 999), 'merchant_id' => $b['merchant_id'], 'branch_id' => $b['branch_id'] ?? null, 'title_ar' => $b['title_ar'], 'title_en' => $b['title_en'] ?? null, 'desc_ar' => $b['desc_ar'] ?? null, 'desc_en' => $b['desc_en'] ?? null,
+                    'img' => $b['img'] ?? null, 'gallery' => json_encode($b['gallery'] ?? [], JSON_UNESCAPED_UNICODE), 'old_price' => $this->int($b['old_price']), 'price' => $this->int($b['price']),
+                    'terms_ar' => json_encode($b['terms_ar'] ?? [], JSON_UNESCAPED_UNICODE), 'terms_en' => json_encode($b['terms_en'] ?? [], JSON_UNESCAPED_UNICODE),
+                    'starts_at' => $this->int($b['starts_at'] ?? null) ?: $t, 'ends_at' => $this->int($b['ends_at'] ?? null) ?: $t + 14 * 86400000, 'max_claims' => $this->int($b['max_claims'] ?? null),
+                    'featured' => empty($b['featured']) ? 0 : 1, 'exclusive' => empty($b['exclusive']) ? 0 : 1, 'popular' => empty($b['popular']) ? 0 : 1,
+                    'status' => ($b['status'] ?? null) === 'draft' ? 'draft' : 'active', 'created_by' => $this->me($r)->id, 'created_at' => $t, 'updated_at' => $t,
+                ]);
+                DB::table('offers')->where('id', $id)->update(['slug' => 'm' . $id]);
+                if ($useGrant) AdminQuotaGrant::consume($this->me($r)->id, $mid, $id, (string) $r->input('override_reason'), (string) $r->input('idempotency_key'));
+                else UsageService::consume($mid, 'offers.monthly.created.limit', 1, 'offer', $id, 'offer.create:' . $id);
+                return $id;
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'offer_limit') {
+                $raw = DB::table('merchants')->where('id', $mid)->value('permissions');
+                $perms = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+                return response()->json(['error' => 'offer_limit', 'max' => (int) ($perms['max_offers'] ?? 50) ?: 50], 409);
+            }
+            if ($e->getMessage() === 'subscription_limit_exceeded') return response()->json(UsageService::limitPayload($mid, 'offers.active.limit'), 409);
+            if ($e->getMessage() === 'grant_reused') return response()->json(['error' => 'grant_reused'], 409);
+            if ($e->getMessage() === 'override_incomplete') return $this->bad('override_incomplete');
+            throw $e;
+        }
         Monarch::audit($r, 'offer.create', 'offer', $id, ['title' => $b['title_ar']]); Monarch::bustCatalog();
         return response()->json(['id' => $id, 'slug' => 'm' . $id]);
     }
@@ -283,7 +315,34 @@ class AdminController extends Controller
         if (!empty($b['status'])) { if (!in_array($b['status'], ['draft', 'pending', 'active', 'paused', 'rejected'], true)) return $this->bad(); $set['status'] = $b['status']; }
         if (array_key_exists('reject_reason', $b)) $set['reject_reason'] = $b['reject_reason'];
         $set['updated_at'] = Monarch::now();
-        DB::table('offers')->where('id', $o->id)->update($set);
+        $activating = !empty($set['status']) && in_array($set['status'], ['active', 'pending', 'paused'], true) && !in_array($o->status, ['active', 'pending', 'paused'], true);
+        $useGrant = trim((string) $r->input('override_reason', '')) !== '' || trim((string) $r->input('idempotency_key', '')) !== '';
+        if ($useGrant && !Access::can($me, 'offers.override_quota')) return response()->json(['error' => 'forbidden', 'need' => 'offers.override_quota'], 403);
+        try {
+            DB::transaction(function () use ($activating, $useGrant, $o, $set, $r, $me, $approving) {
+                $approveLive = $approving && ($set['status'] ?? '') === 'active';
+                if (!$useGrant) {
+                    if ($approveLive) EntitlementService::assertCan((int) $o->merchant_id, 'offers.admin_approve');
+                    if ($activating) {
+                        $mid = (int) $o->merchant_id;
+                        if (Monetization::isEnforced($mid)) UsageService::assertActiveOfferSlot($mid);
+                        else UsageService::assertLegacyOfferSlot($mid);
+                    }
+                }
+                DB::table('offers')->where('id', $o->id)->update($set);
+                if ($useGrant && ($activating || $approveLive)) AdminQuotaGrant::consume($me->id, (int) $o->merchant_id, (int) $o->id, (string) $r->input('override_reason'), (string) $r->input('idempotency_key'));
+            });
+        } catch (\RuntimeException $e) {
+            if ($e->getMessage() === 'offer_limit') {
+                $raw = DB::table('merchants')->where('id', $o->merchant_id)->value('permissions');
+                $perms = is_string($raw) ? (json_decode($raw, true) ?: []) : [];
+                return response()->json(['error' => 'offer_limit', 'max' => (int) ($perms['max_offers'] ?? 50) ?: 50], 409);
+            }
+            if ($e->getMessage() === 'subscription_limit_exceeded') return response()->json(UsageService::limitPayload((int) $o->merchant_id, 'offers.active.limit'), 409);
+            if ($e->getMessage() === 'grant_reused') return response()->json(['error' => 'grant_reused'], 409);
+            if ($e->getMessage() === 'override_incomplete') return $this->bad('override_incomplete');
+            throw $e;
+        }
         Monarch::audit($r, !empty($b['status']) ? 'offer.' . ($b['status'] === 'active' && $o->status === 'pending' ? 'approve' : $b['status']) : 'offer.update', 'offer', $o->id, ['fields' => array_keys($b)]); Monarch::bustCatalog();
         return response()->json(['ok' => true]);
     }

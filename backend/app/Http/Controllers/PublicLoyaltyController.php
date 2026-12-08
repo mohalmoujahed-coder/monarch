@@ -2,6 +2,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\Monetization\LoyaltyService;
+use App\Services\Monetization\VisibilityService;
 use App\Support\Monarch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,6 +22,8 @@ class PublicLoyaltyController extends Controller
             WHERE p.status IN ('active','paused') ORDER BY p.id", [$u->id]);
         $out = [];
         foreach ($rows as $row) {
+            $hasBalance = ((int) ($row->available_points ?? 0) + (int) ($row->pending_points ?? 0)) > 0;
+            if (!$hasBalance && !VisibilityService::isPublic((int) $row->merchant_id)) continue;
             $paused = LoyaltyService::paused((int) $row->merchant_id);
             $out[] = [
                 'merchant' => $row->slug, 'name' => ['ar' => $row->name_ar, 'en' => $row->name_en],
@@ -39,7 +42,7 @@ class PublicLoyaltyController extends Controller
         if (!$m) return response()->json(['error' => 'not_found'], 404);
         $p = DB::selectOne('SELECT * FROM loyalty_programs WHERE merchant_id=?', [$m->id]);
         $b = DB::selectOne('SELECT * FROM loyalty_balances WHERE merchant_id=? AND user_id=?', [$m->id, $u->id]);
-        $failed = (int) DB::table('system_outbox')->where('event_type', 'loyalty.earn')->where('status', 'failed')->where('payload_json', 'like', '%"user_id":' . $u->id . '%')->count();
+        $failed = (int) (DB::selectOne("SELECT COUNT(*) n FROM system_outbox WHERE event_type='loyalty.earn' AND status IN ('failed','processing') AND JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.user_id'))=?", [(string) $u->id])->n ?? 0);
         return response()->json([
             'merchant' => $m->slug, 'available' => (int) ($b->available_points ?? 0),
             'pending' => (int) ($b->pending_points ?? 0), 'paused' => LoyaltyService::paused((int) $m->id),

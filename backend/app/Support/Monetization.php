@@ -43,7 +43,7 @@ final class Monetization
     public static function audit(?int $actorId, string $entity, $entityId, string $action, $old, $new, ?string $reason = null): void
     {
         DB::table('monetization_audit_logs')->insert([
-            'actor_id' => $actorId, 'entity' => $entity, 'entity_id' => $entityId === null ? null : (string) $entityId,
+            'actor_id' => $actorId ?: null, 'entity' => $entity, 'entity_id' => $entityId === null ? null : (string) $entityId,
             'action' => $action, 'old_value' => $old === null ? null : json_encode($old, JSON_UNESCAPED_UNICODE),
             'new_value' => $new === null ? null : json_encode($new, JSON_UNESCAPED_UNICODE),
             'reason' => $reason, 'created_at' => Monarch::now(),
@@ -53,6 +53,13 @@ final class Monetization
     public static function currentSubscription(int $merchantId): ?object
     {
         return DB::selectOne("SELECT * FROM merchant_subscriptions WHERE merchant_id=? AND status IN ('trial','active','grace','past_due') ORDER BY id DESC LIMIT 1", [$merchantId]);
+    }
+
+    /** Dashboard payload: includes pending and suspended (not catalog-visible). */
+    public static function dashboardSubscription(int $merchantId): ?object
+    {
+        $in = \App\Services\Monetization\SubscriptionService::blockingIn();
+        return DB::selectOne("SELECT * FROM merchant_subscriptions WHERE merchant_id=? AND status IN ($in) ORDER BY id DESC LIMIT 1", [$merchantId]);
     }
 
     /** Period length and remaining days from epoch-ms bounds. */

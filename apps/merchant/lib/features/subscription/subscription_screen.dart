@@ -49,6 +49,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               : (commissions['rule'] is Map ? Map<String, dynamic>.from(commissions['rule'] as Map) : null);
           final loy = cur['loyalty'] is Map ? Map<String, dynamic>.from(cur['loyalty'] as Map) : null;
           final paid = '${sub?['paid_label'] ?? cur['paid_label'] ?? 'na'}';
+          final st = '${sub?['status'] ?? ''}';
+          final blocked = ['pending', 'grace', 'suspended'].contains(st);
+          final pendingPlan = cur['pending_plan'] is Map ? Map<String, dynamic>.from(cur['pending_plan'] as Map) : null;
           final days = sub?['period_days'] ?? cur['period_days'];
           final left = sub?['days_left'] ?? cur['days_left'];
           final all = stats['all'] is Map ? Map<String, dynamic>.from(stats['all'] as Map) : const <String, dynamic>{};
@@ -73,7 +76,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
                       ),
                     ),
-                    if (sub != null) StatusChip('${sub['status']}'),
+                    if (sub != null) StatusChip(st == 'pending' ? 'awaiting_payment' : st, label: st == 'pending' ? context.t('بانتظار الدفع', 'Awaiting payment') : null),
                   ]),
                   const SizedBox(height: 8),
                   if (sub == null)
@@ -92,6 +95,17 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                         ? context.t('مدة الدورة غير محددة', 'Period length unknown')
                         : context.t('المدة $days يوماً · بقي $left يوماً', '$days days · $left left')),
                     Text(context.t('تنتهي ${Fmt.dateTime((sub['current_period_ends_at'] as num?)?.toInt())}', 'Ends ${Fmt.dateTime((sub['current_period_ends_at'] as num?)?.toInt())}')),
+                    if (st == 'pending') Padding(padding: const EdgeInsets.only(top: 8), child: Text(context.t('المتجر مخفي حتى تأكيد الفاتورة.', 'Store is hidden until the invoice is confirmed.'), style: TextStyle(color: MColors.amber))),
+                    if (st == 'grace') Padding(padding: const EdgeInsets.only(top: 8), child: Text(context.t('فترة سماح: المتجر مخفي. ادفع الآن أو عدّل العروض الحالية فقط.', 'Grace: store hidden. Pay now or only edit existing offers.'), style: TextStyle(color: MColors.amber))),
+                    if (st == 'suspended') Padding(padding: const EdgeInsets.only(top: 8), child: Text(context.t('الاشتراك معلّق.', 'Subscription is suspended.'), style: TextStyle(color: MColors.red))),
+                    if (pendingPlan != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(context.t('خطة مجدولة: ${pendingPlan['name_ar']}', 'Scheduled plan: ${pendingPlan['name_en'] ?? pendingPlan['name_ar']}'))),
+                    if (context.session.isOwner) TextButton(
+                      onPressed: () async {
+                        final ok = await context.act(() => context.api.post('/merchant/subscription/cancel', {'reason': 'app'}), ok: blocked ? context.t('أُلغي الاشتراك', 'Cancelled') : context.t('لن يُجدَّد', 'Will not renew'));
+                        if (ok) setState(() => _f = _load());
+                      },
+                      child: Text(blocked ? context.t('إلغاء الاشتراك', 'Cancel subscription') : context.t('إيقاف التجديد', 'Stop auto-renew')),
+                    ),
                   ],
                 ]),
               ),
@@ -136,7 +150,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     subtitle: Text('${_billing(c, '${p['billing_model']}')} · ${p['billing_model'] == 'commission_only' ? c.t('بدون رسوم ثابتة', 'No fixed fee') : Fmt.money(p['price'] as num?, ar: c.isAr)}'),
                     trailing: current
                         ? Text(c.t('الحالية', 'Current'))
-                        : (c.session.isOwner
+                        : (c.session.isOwner && !blocked
                             ? TextButton(
                                 onPressed: () async {
                                   final ok = await c.act(
@@ -159,10 +173,25 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             for (final raw in invoices)
               Builder(builder: (c) {
                 final i = Map<String, dynamic>.from(raw as Map);
+                final pay = c.session.isOwner && ['issued', 'pending_payment', 'overdue'].contains('${i['status']}');
                 return ListTile(
                   title: Text('${i['invoice_number'] ?? i['id']}'),
                   subtitle: Text('${i['kind'] ?? ''} · ${Fmt.money((i['total'] ?? i['amount']) as num?, ar: c.isAr)}'),
-                  trailing: StatusChip('${i['status']}'),
+                  trailing: pay
+                      ? TextButton(
+                          onPressed: () async {
+                            final ok = await c.act(
+                              () => c.api.post('/merchant/invoices/${i['id']}/payment', {
+                                'amount': i['total'] ?? i['amount'],
+                                'payment_method': 'bank_transfer',
+                              }),
+                              ok: c.t('تم إرسال الإثبات', 'Proof submitted'),
+                            );
+                            if (ok) setState(() => _f = _load());
+                          },
+                          child: Text(c.t('إثبات دفع', 'Pay')),
+                        )
+                      : StatusChip('${i['status']}'),
                 );
               }),
             const SizedBox(height: 16),

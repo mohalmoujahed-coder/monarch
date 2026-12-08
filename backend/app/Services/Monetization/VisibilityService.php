@@ -12,6 +12,8 @@ final class VisibilityService
         $m = DB::selectOne('SELECT id, status, subscription_enforced FROM merchants WHERE id=?', [$merchantId]);
         if (!$m || $m->status !== 'active') return false;
         if (!$m->subscription_enforced) return true;
+        $s = Monetization::dashboardSubscription($merchantId);
+        if ($s && in_array($s->status, ['grace', 'past_due', 'suspended'], true)) return false;
         return self::hasActivePeriod($merchantId);
     }
 
@@ -24,9 +26,16 @@ final class VisibilityService
     public static function hiddenMerchantIds(): array
     {
         $now = Monarch::now();
+        $in = SubscriptionService::blockingIn();
+        $rows = DB::select("SELECT m.id,
+            (SELECT s.status FROM merchant_subscriptions s WHERE s.merchant_id=m.id AND s.status IN ($in) ORDER BY s.id DESC LIMIT 1) sub_status,
+            EXISTS(SELECT 1 FROM merchant_visibility_periods p WHERE p.merchant_id=m.id AND p.status='active' AND p.starts_at<=? AND (p.ends_at IS NULL OR p.ends_at>?)) has_period
+            FROM merchants m WHERE m.subscription_enforced=1 AND m.status='active'", [$now, $now]);
         $ids = [];
-        foreach (DB::select("SELECT m.id FROM merchants m WHERE m.subscription_enforced=1 AND m.status='active'") as $r) {
-            if (!self::hasActivePeriod((int) $r->id, $now)) $ids[(int) $r->id] = true;
+        foreach ($rows as $r) {
+            if (in_array($r->sub_status, ['grace', 'past_due', 'suspended'], true) || !(int) $r->has_period) {
+                $ids[(int) $r->id] = true;
+            }
         }
         return $ids;
     }
@@ -57,16 +66,38 @@ final class VisibilityService
 
     public static function filterBanners(array $banners, array $hiddenIds): array
     {
-        if (!$hiddenIds) return $banners;
+        if (!$banners) return $banners;
+        $needVendor = [];
+        $needOffer = [];
+        foreach ($banners as $b) {
+            $type = is_array($b) ? ($b['link']['type'] ?? null) : ($b->link_type ?? null);
+            $val = is_array($b) ? ($b['link']['value'] ?? null) : ($b->link_value ?? null);
+            if ($type === 'vendor' && $val) $needVendor[$val] = true;
+            if ($type === 'offer' && $val) $needOffer[$val] = true;
+        }
         $slugs = [];
-        foreach (DB::select('SELECT id, slug FROM merchants') as $m) $slugs[$m->slug] = (int) $m->id;
-        $offerMid = [];
-        foreach (DB::select('SELECT slug, merchant_id FROM offers') as $o) $offerMid[$o->slug] = (int) $o->merchant_id;
-        return array_values(array_filter($banners, function ($b) use ($hiddenIds, $slugs, $offerMid) {
+        if ($needVendor) {
+            $keys = array_keys($needVendor);
+            $ph = implode(',', array_fill(0, count($keys), '?'));
+            foreach (DB::select("SELECT id, slug FROM merchants WHERE slug IN ($ph)", $keys) as $m) $slugs[$m->slug] = (int) $m->id;
+        }
+        $offers = [];
+        $now = Monarch::now();
+        if ($needOffer) {
+            $keys = array_keys($needOffer);
+            $ph = implode(',', array_fill(0, count($keys), '?'));
+            foreach (DB::select("SELECT slug, merchant_id, status, starts_at, ends_at FROM offers WHERE slug IN ($ph)", $keys) as $o) $offers[$o->slug] = $o;
+        }
+        return array_values(array_filter($banners, function ($b) use ($hiddenIds, $slugs, $offers, $now) {
             $type = is_array($b) ? ($b['link']['type'] ?? null) : ($b->link_type ?? null);
             $val = is_array($b) ? ($b['link']['value'] ?? null) : ($b->link_value ?? null);
             if ($type === 'vendor' && isset($slugs[$val]) && isset($hiddenIds[$slugs[$val]])) return false;
-            if ($type === 'offer' && isset($offerMid[$val]) && isset($hiddenIds[$offerMid[$val]])) return false;
+            if ($type === 'offer') {
+                $o = $offers[$val] ?? null;
+                if (!$o) return false;
+                if ($o->status !== 'active' || (int) $o->starts_at > $now || (int) $o->ends_at <= $now) return false;
+                if (isset($hiddenIds[(int) $o->merchant_id])) return false;
+            }
             return true;
         }));
     }

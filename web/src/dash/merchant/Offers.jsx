@@ -22,6 +22,7 @@ function useNarrow(px) {
 export function Offers({ perms, args }) {
   const T = useT(); const { lang } = useDash(); const act = useAction(); const { confirm } = useToast()
   const { data, reload } = useApi('/merchant/offers')
+  const sub = useApi('/merchant/subscription').data
   const branches = useApi('/merchant/branches').data || []
   const [tab, setTab] = useState('all'); const [edit, setEdit] = useState(null); const [more, setMore] = useState(false); const [sheet, setSheet] = useState(null)
   const editRef = useRef(null)
@@ -30,23 +31,30 @@ export function Offers({ perms, args }) {
   const cnt = k => list.filter(o => k === 'all' || stOf(o) === k).length
   const rows = list.filter(o => tab === 'all' || stOf(o) === tab)
   const running = list.filter(o => ['active', 'pending', 'paused'].includes(o.status) && !o.expired).length
-  const max = Number(perms.max_offers) || 50
+  const slot = sub?.enforced ? sub?.usage?.['offers.active.limit'] : null
+  const monthly = sub?.enforced ? sub?.usage?.['offers.monthly.created.limit'] : null
+  const max = slot?.limit != null ? slot.limit : (Number(perms.max_offers) || 50)
+  const st = sub?.subscription?.status
+  const writeBlocked = ['pending', 'grace', 'suspended'].includes(st)
+  const canAdd = !writeBlocked && mcan(perms, 'create_offers') && (slot ? (slot.remaining == null || slot.remaining > 0) : running < max) && (monthly ? (monthly.remaining == null || monthly.remaining > 0) : true)
   useEffect(() => {
     if (args?.[0] !== 'new') return
     if (!data) return
     if (editRef.current && !editRef.current.id) return
     const used = data.filter(o => ['active', 'pending', 'paused'].includes(o.status) && !o.expired).length
-    if (!mcan(perms, 'create_offers') || used >= (Number(perms.max_offers) || 50)) { location.hash = '/offers'; return }
+    const lim = sub?.enforced ? sub?.usage?.['offers.active.limit'] : null
+    const cap = lim?.limit != null ? lim.limit : (Number(perms.max_offers) || 50)
+    if (!mcan(perms, 'create_offers') || (lim ? lim.remaining === 0 : used >= cap)) { location.hash = '/offers'; return }
     setEdit({})
-  }, [args?.[0], data, perms])
+  }, [args?.[0], data, perms, sub])
   const action = async (o, a, msg) => { if (await act(() => api('/merchant/offers/' + o.id, { method: 'PATCH', body: { action: a } }), msg)) reload() }
   const del = async o => { if (await confirm({ title: T('حذف العرض؟', 'Delete offer?'), ok: T('حذف', 'Delete'), cancel: T('إلغاء', 'Cancel'), danger: true })) if (await act(() => api('/merchant/offers/' + o.id, { method: 'DELETE' }), T('تم الحذف', 'Deleted'))) reload() }
   const t = o => (lang === 'ar' ? o.title_ar : o.title_en || o.title_ar)
   const menu = o => [
     { icon: 'edit', label: T('تعديل', 'Edit'), run: () => setEdit(o) },
-    ['draft', 'rejected'].includes(o.status) && { icon: 'send', label: T('إرسال للمراجعة', 'Submit'), primary: true, run: () => action(o, 'submit', T('أُرسل العرض للمراجعة', 'Submitted for review')) },
+    ['draft', 'rejected'].includes(o.status) && !writeBlocked && { icon: 'send', label: T('إرسال للمراجعة', 'Submit'), primary: true, run: () => action(o, 'submit', T('أُرسل العرض للمراجعة', 'Submitted for review')) },
     o.status === 'active' && !o.expired && { icon: 'pause', label: T('إيقاف', 'Pause'), run: () => action(o, 'pause', T('تم إيقاف العرض مؤقتاً', 'Offer paused')) },
-    o.status === 'paused' && { icon: 'play', label: T('استئناف', 'Resume'), primary: true, run: () => action(o, 'resume', T('عاد العرض للنشر', 'Offer resumed')) },
+    o.status === 'paused' && !writeBlocked && { icon: 'play', label: T('استئناف', 'Resume'), primary: true, run: () => action(o, 'resume', T('عاد العرض للنشر', 'Offer resumed')) },
     !o.claims && { icon: 'trash', label: T('حذف', 'Delete'), danger: true, run: () => del(o) },
   ].filter(Boolean)
   const chips = [['all', T('الكل', 'All')], ['live', T('منشورة', 'Live')], ['draft', T('مسودات', 'Drafts')], ['expired', T('منتهية', 'Expired')]]
@@ -62,9 +70,10 @@ export function Offers({ perms, args }) {
       <div className="toolbar">
         <div className="desk-tabs"><Tabs value={tab} onChange={setTab} items={[['all', T('الكل', 'All'), cnt('all')], ['live', T('منشورة', 'Live'), cnt('live')], ['pending', T('قيد المراجعة', 'In review'), cnt('pending')], ['rejected', T('مرفوضة', 'Rejected'), cnt('rejected')], ['paused', T('موقوفة', 'Paused'), cnt('paused')], ['draft', T('مسودات', 'Drafts'), cnt('draft')], ['expired', T('منتهية', 'Expired'), cnt('expired')]]} /></div>
         <div className="grow" />
-        <span className="muted" style={{ fontSize: 12 }}>{nf(running)} / {nf(max)} {T('عرض فعّال', 'running offers')}</span>
-        {mcan(perms, 'create_offers') && <button className="b primary" disabled={running >= max} onClick={() => setEdit({})}><DIcon n="plus" size={16} />{T('عرض جديد', 'New offer')}</button>}
+        <span className="muted" style={{ fontSize: 12 }}>{nf(running)} / {nf(max)} {T('عرض فعّال', 'running offers')}{monthly?.limit != null ? ` · ${nf(monthly.used)} / ${nf(monthly.limit)} ${T('هذا الشهر', 'this cycle')}` : ''}</span>
+        {mcan(perms, 'create_offers') && <button className="b primary" disabled={!canAdd} onClick={() => setEdit({})}><DIcon n="plus" size={16} />{T('عرض جديد', 'New offer')}</button>}
       </div>
+      {writeBlocked && <div className="alert warn" style={{ marginBottom: 14 }}>{T('إنشاء العروض وإرسالها واستئنافها متوقف في حالة الاشتراك الحالية.', 'Creating, submitting and resuming offers is blocked for the current subscription status.')}</div>}
       {!perms.auto_publish && <div className="alert info" style={{ marginBottom: 14 }}><DIcon n="shield" size={16} />{T('كل عرض جديد أو تعديل على السعر/المحتوى يُرسل لمراجعة فريق MONARCH قبل النشر.', 'Every new offer, or any price/content change, is reviewed by the MONARCH team before going live.')}</div>}
       {!data ? <Loading /> : !rows.length ? <Empty icon="tag" text={T('لا يوجد عروض هنا', 'No offers here')} /> : (
         <div className="off-grid">{rows.map(o => {
@@ -237,7 +246,12 @@ export function Redeem() {
     e?.preventDefault?.(); setErr(null); setClaim(null); setDone(null)
     try { const c = await api('/merchant/claims/' + encodeURIComponent((override || code).trim())); setClaim(c); setBranch(c.branch_id || '') } catch (x) { setErr(x.status === 404 ? T('الرمز غير موجود أو لا يخص متجرك', 'Code not found or does not belong to your store') : errText(x, lang)) }
   }
-  const redeem = async () => { const r = await act(() => api('/merchant/redeem', { method: 'POST', body: { code: claim.code, branch_id: branch || undefined } })); if (r) { setDone(r); setInv(''); setClaim({ ...claim, status: 'redeemed', redeemed_at: Date.now() }); list.reload() } }
+  const redeem = async () => {
+    const bid = branch || (branches.length === 1 ? String(branches[0].id) : '')
+    if (!bid) { setErr(T('اختر الفرع قبل الصرف', 'Choose a branch before redeeming')); return }
+    const r = await act(() => api('/merchant/redeem', { method: 'POST', body: { code: claim.code, branch_id: Number(bid) } }))
+    if (r) { setDone(r); setInv(''); setClaim({ ...claim, status: 'redeemed', redeemed_at: Date.now() }); list.reload() }
+  }
   const reset = () => { setCode(''); setClaim(null); setDone(null); setErr(null); setInv('') }
   const t = o => (lang === 'ar' ? o.title_ar : o.title_en || o.title_ar)
   return (
@@ -263,8 +277,8 @@ export function Redeem() {
                 {claim.redeemed_at && <><dt>{T('تم الاستخدام', 'Redeemed')}</dt><dd>{fmtDate(claim.redeemed_at, lang)}</dd></>}
               </dl>
               {claim.status === 'claimed' && !done && <>
-                {branches.length > 1 && <Field label={<span className="muted">{T('الفرع', 'Branch')}</span>}><select className="in" value={branch} onChange={e => setBranch(e.target.value)}><option value="">—</option>{branches.map(b => <option key={b.id} value={b.id}>{lang === 'ar' ? b.name_ar : b.name_en || b.name_ar}</option>)}</select></Field>}
-                <button className="b gold block" style={{ marginTop: 12 }} onClick={redeem}><DIcon n="check" size={16} />{T('تأكيد الاستخدام', 'Confirm redemption')}</button>
+                <Field label={<span className="muted">{T('الفرع', 'Branch')}</span>}><select className="in" value={branch} onChange={e => setBranch(e.target.value)}><option value="">—</option>{branches.map(b => <option key={b.id} value={b.id}>{lang === 'ar' ? b.name_ar : b.name_en || b.name_ar}</option>)}</select></Field>
+                <button className="b gold block" style={{ marginTop: 12 }} disabled={!branch && branches.length !== 1} onClick={redeem}><DIcon n="check" size={16} />{T('تأكيد الاستخدام', 'Confirm redemption')}</button>
               </>}
               {done && <div className="alert ok" style={{ marginTop: 12 }}><DIcon n="check" size={16} />{T('تم الاستخدام بنجاح — المبلغ ', 'Redeemed — amount ')}<b className="num">{money(done.gross)}</b>{T(' · عمولة المنصة ', ' · platform fee ')}<b className="num">{money(done.commission)}</b></div>}
               {done && claim?.id && <div style={{ marginTop: 12 }}>

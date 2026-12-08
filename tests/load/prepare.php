@@ -72,9 +72,11 @@ foreach (array_chunk($redeemIds, 200) as $chunkIndex => $chunk) {
     DB::table('claims')->insert($rows);
 }
 
+$branchId = (int) DB::table('branches')->where('merchant_id', $merchant->merchant_id)->where('active', 1)->orderBy('id')->value('id');
 $out = [
     'offer' => $offer->slug,
     'offer_id' => (int) $offer->id,
+    'branch_id' => $branchId,
     'merchant' => $merchantToken,
     'customers' => $tokens,
     'codes' => $codes,

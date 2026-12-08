@@ -133,12 +133,19 @@ Route::prefix('admin')->middleware('role:super_admin,admin')->group(function () 
     Route::put('/subscription-plans/{id}', [AM::class, 'updatePlan'])->middleware('perm:subscriptions.plans.manage');
     Route::post('/subscription-plans/{id}/archive', [AM::class, 'archivePlan'])->middleware('perm:subscriptions.plans.manage');
     Route::get('/subscriptions', [AM::class, 'subscriptions'])->middleware('perm:subscriptions.view');
+    Route::get('/subscriptions/rollout', [AM::class, 'rolloutIndex'])->middleware('perm:subscriptions.manage');
+    Route::get('/subscriptions/rollout/watch', [AM::class, 'rolloutWatch'])->middleware('perm:subscriptions.manage');
+    Route::get('/subscriptions/rollout/{merchantId}', [AM::class, 'rolloutShow'])->middleware('perm:subscriptions.manage');
+    Route::post('/subscriptions/rollout/schedule', [AM::class, 'rolloutSchedule'])->middleware('perm:subscriptions.manage');
+    Route::post('/subscriptions/rollout/pilot', [AM::class, 'rolloutPilot'])->middleware('perm:subscriptions.manage');
     Route::get('/subscriptions/{id}', [AM::class, 'subscription'])->middleware('perm:subscriptions.view');
     Route::post('/subscriptions', [AM::class, 'assign'])->middleware('perm:subscriptions.manage');
     Route::post('/subscriptions/{id}/activate', [AM::class, 'activate'])->middleware('perm:subscriptions.manage');
     Route::post('/subscriptions/{id}/suspend', [AM::class, 'suspend'])->middleware('perm:subscriptions.manage');
+    Route::post('/subscriptions/{id}/restore', [AM::class, 'restore'])->middleware('perm:subscriptions.manage');
+    Route::post('/subscriptions/{id}/cancel', [AM::class, 'cancel'])->middleware('perm:subscriptions.manage');
     Route::post('/subscriptions/{id}/change-plan', [AM::class, 'changePlan'])->middleware('perm:subscriptions.manage');
-    Route::post('/subscriptions/{id}/extend', [AM::class, 'extend'])->middleware('perm:subscriptions.manage');
+    Route::post('/subscriptions/{id}/extend', [AM::class, 'extend'])->middleware('perm:subscriptions.extend');
     Route::post('/subscriptions/{id}/override', [AM::class, 'override'])->middleware('perm:subscriptions.overrides.manage');
     Route::post('/subscriptions/enforce', [AM::class, 'enforce'])->middleware('perm:subscriptions.manage');
     Route::get('/monetization/invoices', [AM::class, 'invoices'])->middleware('perm:subscriptions.view');
@@ -156,7 +163,7 @@ Route::prefix('admin')->middleware('role:super_admin,admin')->group(function () 
     Route::get('/monetization/loyalty/transactions', [AM::class, 'loyaltyTransactions'])->middleware('perm:loyalty.view');
     Route::get('/monetization/invoice-reports', [AM::class, 'invoiceReports'])->middleware('perm:invoice_reports.view');
     Route::get('/monetization/outbox', [AM::class, 'outbox'])->middleware('perm:monetization.audit.view');
-    Route::post('/monetization/outbox/{id}/replay', [AM::class, 'replayOutbox'])->middleware('perm:monetization.audit.view');
+    Route::post('/monetization/outbox/{id}/replay', [AM::class, 'replayOutbox'])->middleware('perm:loyalty.manage');
     Route::get('/monetization/audit', [AM::class, 'auditLog'])->middleware('perm:monetization.audit.view');
 });
 

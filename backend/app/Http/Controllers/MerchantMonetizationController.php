@@ -28,14 +28,16 @@ class MerchantMonetizationController extends Controller
     public function current(Request $r)
     {
         $mid = $this->mid($r);
-        $s = Monetization::currentSubscription($mid);
+        $s = Monetization::dashboardSubscription($mid);
         if ($s) Monetization::attachBillingState($s);
         $plan = $s ? DB::selectOne('SELECT * FROM subscription_plans WHERE id=?', [$s->plan_id]) : null;
+        $pendingPlan = ($s && $s->pending_plan_id) ? DB::selectOne('SELECT id, name_ar, name_en, slug, price FROM subscription_plans WHERE id=?', [$s->pending_plan_id]) : null;
         $rule = DB::selectOne("SELECT * FROM merchant_commission_rules WHERE merchant_id=? AND enabled=1 ORDER BY id DESC LIMIT 1", [$mid]);
         $loy = DB::selectOne('SELECT id, status, loyalty_rate, currency_per_point, points_rounding_mode FROM loyalty_programs WHERE merchant_id=?', [$mid]);
         $meta = Monetization::periodMeta($s);
         return response()->json([
-            'subscription' => $s, 'plan' => $plan,
+            'subscription' => $s, 'plan' => $plan, 'pending_plan' => $pendingPlan,
+            'grace_period_ends_at' => $s?->grace_period_ends_at,
             'enforced' => Monetization::isEnforced($mid),
             'entitlements' => $s ? EntitlementService::all($mid) : null,
             'usage' => UsageService::snapshot($mid),
@@ -102,9 +104,10 @@ class MerchantMonetizationController extends Controller
     public function upgrade(Request $r)
     {
         if ($g = $this->ownerOnly($r)) return $g;
-        $s = Monetization::currentSubscription($this->mid($r));
+        $s = Monetization::dashboardSubscription($this->mid($r));
         if (!$s) return $this->bad('not_found', 404);
-        $plan = DB::selectOne('SELECT * FROM subscription_plans WHERE id=? AND is_active=1', [$r->input('plan_id')]);
+        if (in_array($s->status, ['pending', 'suspended'], true)) return $this->bad('invalid_status', 409);
+        $plan = DB::selectOne('SELECT * FROM subscription_plans WHERE id=? AND is_active=1 AND is_public=1', [$r->input('plan_id')]);
         if (!$plan) return $this->bad('not_found', 404);
         $old = DB::selectOne('SELECT * FROM subscription_plans WHERE id=?', [$s->plan_id]);
         $vid = SubscriptionService::currentVersionId((int) $plan->id);
@@ -121,10 +124,11 @@ class MerchantMonetizationController extends Controller
     public function cancel(Request $r)
     {
         if ($g = $this->ownerOnly($r)) return $g;
-        $s = Monetization::currentSubscription($this->mid($r));
+        $s = Monetization::dashboardSubscription($this->mid($r));
         if (!$s) return $this->bad('not_found', 404);
-        SubscriptionService::cancel((int) $s->id, $r->attributes->get('user')->id, $r->input('reason'));
-        return response()->json(['ok' => true]);
+        $immediate = in_array($s->status, ['pending', 'suspended'], true);
+        SubscriptionService::cancel((int) $s->id, $r->attributes->get('user')->id, $r->input('reason'), $immediate);
+        return response()->json(['ok' => true, 'immediate' => $immediate]);
     }
 
     public function invoices(Request $r)

@@ -88,6 +88,13 @@ const ERR = {
   subscription_limit_exceeded: ['وصلت لحد الاشتراك الحالي', 'Current subscription limit reached'], subscription_inactive: ['الاشتراك غير نشط', 'Subscription is not active'],
   loyalty_insufficient: ['رصيد النقاط غير كافٍ', 'Not enough loyalty points'], loyalty_inactive: ['برنامج الولاء غير نشط حالياً', 'Loyalty program is currently inactive'],
   already_confirmed: ['تم تأكيد هذه الدفعة مسبقاً', 'This payment was already confirmed'], already_exists: ['موجود مسبقاً', 'Already exists'],
+  not_ready: ['التاجر غير جاهز للفرض', 'Merchant is not ready to enforce'], no_subscription: ['عيّن خطة أولاً', 'Assign a plan first'],
+  pending: ['الاشتراك بانتظار الدفع', 'Subscription is awaiting payment'], no_visibility: ['الخطة لا تفتح ظهور المتجر', 'Plan does not enable store visibility'],
+  invalid_schedule: ['تاريخ التفعيل غير صالح', 'Invalid enforcement date'],
+  'overflow:offers.active.limit': ['عدد العروض يتجاوز الخطة', 'Active offers exceed the plan'],
+  'overflow:store.branches.limit': ['عدد الفروع يتجاوز الخطة', 'Branches exceed the plan'],
+  'overflow:staff.accounts.limit': ['عدد الموظفين يتجاوز الخطة', 'Staff exceed the plan'],
+  'overflow:loyalty.rewards.limit': ['عدد المكافآت يتجاوز الخطة', 'Rewards exceed the plan'],
 }
 export const errText = (e, lang) => { const k = e?.message; const x = ERR[k]; return x ? x[lang === 'ar' ? 0 : 1] : (lang === 'ar' ? 'حدث خطأ: ' : 'Error: ') + (k || '') }
 
@@ -235,11 +242,10 @@ export function Kpi({ label, value, icon, sub, tone = '', trend, onClick }) {
 }
 export const Badge = ({ tone = 'grey', children }) => <span className={'bdg ' + tone}>{children}</span>
 export const STATUS_TONE = { active: 'green', live: 'green', approved: 'green', redeemed: 'green', paid: 'green', confirmed: 'green', trial: 'purple', open: 'amber', pending: 'amber', claimed: 'purple', submitted: 'amber', pending_payment: 'amber', grace: 'amber', past_due: 'amber', overdue: 'amber', unpaid: 'red', draft: 'grey', paused: 'grey', expired: 'grey', closed: 'grey', disabled: 'grey', cancelled: 'grey', inactive: 'grey', issued: 'grey', na: 'grey', suspended: 'red', rejected: 'red', banned: 'red', failed: 'red' }
-export function StatusBadge({ s }) {
+export function StatusBadge({ s, kind }) {
   const T = useT()
-  const L = { active: T('نشط', 'Active'), live: T('منشور', 'Live'), pending: T('بانتظار المراجعة', 'Pending'), draft: T('مسودة', 'Draft'), paused: T('موقوف مؤقتاً', 'Paused'), expired: T('منتهي', 'Expired'), rejected: T('مرفوض', 'Rejected'), suspended: T('معلّق', 'Suspended'), banned: T('محظور', 'Banned'), disabled: T('معطّل', 'Disabled'), open: T('مفتوحة', 'Open'), closed: T('مغلقة', 'Closed'), claimed: T('محجوز', 'Claimed'), redeemed: T('مستخدم', 'Redeemed'), trial: T('تجريبي', 'Trial'), grace: T('سماح', 'Grace'), past_due: T('متأخر', 'Past due'), cancelled: T('ملغى', 'Cancelled'), submitted: T('مقدَّم', 'Submitted'), confirmed: T('مؤكَّد', 'Confirmed'), paid: T('مدفوع', 'Paid'), unpaid: T('غير مدفوع', 'Unpaid'), overdue: T('متأخر', 'Overdue'), issued: T('صادرة', 'Issued'), pending_payment: T('بانتظار الدفع', 'Awaiting payment'), inactive: T('غير نشط', 'Inactive'), failed: T('فشل', 'Failed'), na: T('لا ينطبق', 'N/A') }
-  const label = s === 'pending' && false ? '' : L[s] || s
-  return <Badge tone={STATUS_TONE[s] || 'grey'}>{label}</Badge>
+  const L = { active: T('نشط', 'Active'), live: T('منشور', 'Live'), pending: kind === 'subscription' ? T('بانتظار الدفع', 'Awaiting payment') : T('بانتظار المراجعة', 'Pending'), draft: T('مسودة', 'Draft'), paused: T('موقوف مؤقتاً', 'Paused'), expired: T('منتهي', 'Expired'), rejected: T('مرفوض', 'Rejected'), suspended: T('معلّق', 'Suspended'), banned: T('محظور', 'Banned'), disabled: T('معطّل', 'Disabled'), open: T('مفتوحة', 'Open'), closed: T('مغلقة', 'Closed'), claimed: T('محجوز', 'Claimed'), redeemed: T('مستخدم', 'Redeemed'), trial: T('تجريبي', 'Trial'), grace: T('سماح', 'Grace'), past_due: T('سماح', 'Grace'), cancelled: T('ملغى', 'Cancelled'), submitted: T('مقدَّم', 'Submitted'), confirmed: T('مؤكَّد', 'Confirmed'), paid: T('مدفوع', 'Paid'), unpaid: T('غير مدفوع', 'Unpaid'), overdue: T('متأخر', 'Overdue'), issued: T('صادرة', 'Issued'), pending_payment: T('بانتظار الدفع', 'Awaiting payment'), inactive: T('غير نشط', 'Inactive'), failed: T('فشل', 'Failed'), na: T('لا ينطبق', 'N/A') }
+  return <Badge tone={STATUS_TONE[s] || 'grey'}>{L[s] || s}</Badge>
 }
 export function Seg({ value, onChange, items, small }) {
   return <div className={'seg-d' + (small ? ' sm' : '')}>{items.map(([k, l]) => <button key={k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{value === k && <motion.i layoutId={'seg-' + items.map(x => x[0]).join('')} transition={{ type: 'spring', stiffness: 500, damping: 40 }} />}<span>{l}</span></button>)}</div>

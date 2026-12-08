@@ -19,14 +19,20 @@ export default function Subscription({ employee }) {
   const s = data.subscription, plan = data.plan, usage = data.usage || {}, owner = !employee
   const rule = data.commission_rule || commissions?.rule
   const loy = data.loyalty
+  const blocked = s && ['pending', 'grace', 'suspended'].includes(s.status)
+  const pendingPlan = data.pending_plan
   return (
     <>
       <div className="alert info" style={{ marginBottom: 14 }}><DIcon n="shield" size={16} />{T('نسب العمولة والولاء يضبطها MONARCH. لا يمكن للتاجر تعديلها.', 'Commission and loyalty rates are set by MONARCH. Merchants cannot change them.')}</div>
+      {s?.status === 'pending' && <div className="alert warn" style={{ marginBottom: 14 }}>{T('اشتراكك بانتظار الدفع. المتجر مخفي عن الكتالوج حتى تأكيد الفاتورة.', 'Your subscription is awaiting payment. The store is hidden from the catalog until the invoice is confirmed.')}</div>}
+      {s?.status === 'grace' && <div className="alert warn" style={{ marginBottom: 14 }}>{T('فترة سماح: المتجر مخفي. يمكنك الدفع وتعديل العروض الحالية دون إنشاء عروض جديدة.', 'Grace period: the store is hidden. You can pay and edit existing offers, but not create new ones.')}{data.grace_period_ends_at ? ' · ' + fmtDate(data.grace_period_ends_at, lang) : ''}</div>}
+      {s?.status === 'suspended' && <div className="alert danger" style={{ marginBottom: 14 }}>{T('الاشتراك معلّق. تواصل مع MONARCH لإعادة التفعيل.', 'Subscription is suspended. Contact MONARCH to restore it.')}</div>}
+      {pendingPlan && <div className="alert info" style={{ marginBottom: 14 }}>{T('تخفيض مجدول للدورة القادمة: ', 'Scheduled plan change next cycle: ')}{lang === 'ar' ? pendingPlan.name_ar : pendingPlan.name_en}</div>}
       <Tabs value={tab} onChange={setTab} items={[['plan', T('الخطة', 'Plan')], ['stats', T('الإحصائيات', 'Statistics')], ['inv', T('الفواتير', 'Invoices')], ['com', T('العمولة', 'Commission')]]} />
       {tab === 'plan' && <>
         <Card title={plan ? (lang === 'ar' ? plan.name_ar : plan.name_en) : T('لا اشتراك معيَّن', 'No plan assigned')}>
           {s ? <dl className="kv">
-            <dt>{T('الحالة', 'Status')}</dt><dd><StatusBadge s={s.status} /></dd>
+            <dt>{T('الحالة', 'Status')}</dt><dd><StatusBadge s={s.status} kind="subscription" /></dd>
             <dt>{T('النموذج', 'Model')}</dt><dd>{BILLING(T)[s.billing_model] || s.billing_model}</dd>
             <dt>{T('نسبة العمولة', 'Commission rate')}</dt><dd>{rule?.commission_rate != null ? rule.commission_rate + '%' : T('غير معيَّنة', 'Not set')}{rule?.fixed_amount ? ' · ' + money(rule.fixed_amount) : ''}<small className="muted"> · {T('قراءة فقط', 'read only')}</small></dd>
             {loy && <><dt>{T('نسبة الولاء', 'Loyalty rate')}</dt><dd>{loy.loyalty_rate != null ? loy.loyalty_rate + '%' : '—'} · <StatusBadge s={loy.status} /></dd></>}
@@ -39,7 +45,7 @@ export default function Subscription({ employee }) {
             <dt>{T('تجديد تلقائي', 'Auto-renew')}</dt><dd>{s.auto_renew ? T('نعم', 'Yes') : T('لا', 'No')}</dd>
             <dt>{T('فرض الحدود', 'Enforced')}</dt><dd>{data.enforced ? T('نعم', 'Yes') : T('وضع التوافق — الحدود الحالية سارية', 'Compatibility mode — existing limits apply')}</dd>
           </dl> : <p className="muted">{T('سيظهر اشتراكك هنا بعد أن يعيّنه فريق MONARCH أو تختار خطة. حتى ذلك الحين يعمل المتجر بوضع التوافق.', 'Your subscription appears here after MONARCH assigns a plan or you choose one. Until then the store runs in compatibility mode.')}</p>}
-          {owner && s && s.status !== 'cancelled' && <button className="b ghost" style={{ marginTop: 12 }} onClick={() => act(() => api('/merchant/subscription/cancel', { method: 'POST' }), T('لن يُجدَّد الاشتراك', 'Will not auto-renew')).then(reload)}>{T('إيقاف التجديد', 'Stop auto-renew')}</button>}
+          {owner && s && !['cancelled', 'expired'].includes(s.status) && <button className="b ghost" style={{ marginTop: 12 }} onClick={() => act(() => api('/merchant/subscription/cancel', { method: 'POST' }), blocked ? T('أُلغي الاشتراك', 'Subscription cancelled') : T('لن يُجدَّد الاشتراك', 'Will not auto-renew')).then(reload)}>{blocked ? T('إلغاء الاشتراك', 'Cancel subscription') : T('إيقاف التجديد', 'Stop auto-renew')}</button>}
         </Card>
         {usage && Object.keys(usage).length > 0 && <Card title={T('الحصص الحالية', 'Current quotas')}><Table rows={Object.entries(usage).map(([k, v]) => ({ k, ...v }))} empty="—" columns={[
           { key: 'k', label: T('البند', 'Item'), render: r => USAGE(T)[r.k] || r.k },
@@ -52,6 +58,7 @@ export default function Subscription({ employee }) {
             <b>{lang === 'ar' ? p.name_ar : p.name_en}</b>
             <p className="muted">{BILLING(T)[p.billing_model]} · {p.billing_model === 'commission_only' ? T('بدون رسوم ثابتة', 'No fixed fee') : money(p.price)}</p>
             {s?.plan_id === p.id ? <Badge tone="green">{T('الحالية', 'Current')}</Badge>
+              : blocked ? <span className="muted">{T('الترقية غير متاحة في هذه الحالة', 'Upgrade is unavailable in this status')}</span>
               : <button className="b primary sm" onClick={() => act(() => s ? api('/merchant/subscription/upgrade', { method: 'POST', body: { plan_id: p.id } }) : api('/merchant/subscription/subscribe', { method: 'POST', body: { plan_id: p.id } }), T('تم إرسال الطلب', 'Request sent')).then(reload)}>{s ? T('طلب الترقية / التخفيض', 'Request change') : T('طلب الاشتراك', 'Request plan')}</button>}
           </div>
         ))}</div></Card>}

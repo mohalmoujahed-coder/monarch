@@ -41,7 +41,9 @@ const code = cl.data.code
 ok(cl.status === 200 && /^MON-/.test(code || ''), 'customer claims coupon ' + code)
 const slug = offer.v.replace(/^v-/, '')
 const mer = await login(`${slug}@merchant.monarch.app`, 'Merchant@2026', 'merchant')
-const rs = await Promise.all(Array.from({ length: 6 }, () => call('/merchant/redeem', { method: 'POST', body: { code }, token: mer })))
+const branches = (await call('/merchant/branches', { token: mer })).data
+const bid = (Array.isArray(branches) ? branches : branches.rows || [])[0]?.id
+const rs = await Promise.all(Array.from({ length: 6 }, () => call('/merchant/redeem', { method: 'POST', body: { code, branch_id: bid }, token: mer })))
 ok(rs.filter(r => r.status === 200).length === 1, '6 parallel redeems → exactly 1 success (' + rs.map(r => r.status).join(',') + ')')
 ok(rs.filter(r => r.status === 409).length === 5, 'the other 5 → 409')
 

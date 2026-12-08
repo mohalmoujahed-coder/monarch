@@ -163,7 +163,7 @@ class StatusChip extends StatelessWidget {
   final String? label;
   static Color colorOf(String s) => switch (s) {
         'active' || 'live' || 'approved' || 'redeemed' || 'paid' || 'confirmed' || 'trial' => MColors.green,
-        'pending' || 'open' || 'pending_payment' => MColors.amber,
+        'pending' || 'open' || 'pending_payment' || 'grace' || 'past_due' || 'awaiting_payment' => MColors.amber,
         'claimed' => MColors.purple,
         'rejected' || 'suspended' || 'cancelled' || 'banned' => MColors.red,
         _ => MColors.text3,
@@ -182,6 +182,7 @@ class StatusChip extends StatelessWidget {
 String statusLabel(BuildContext c, String s) => switch (s) {
       'active' || 'live' => c.t('فعّال', 'Active'),
       'pending' => c.t('قيد المراجعة', 'In review'),
+      'awaiting_payment' => c.t('بانتظار الدفع', 'Awaiting payment'),
       'approved' => c.t('معتمد', 'Approved'),
       'rejected' => c.t('مرفوض', 'Rejected'),
       'paused' => c.t('موقوف', 'Paused'),
